@@ -1,0 +1,169 @@
+/**
+ * DOM overlay: meters, bet controls, feature panels, paytable and the game
+ * number panel that makes the deterministic RNG visible and replayable.
+ */
+
+import { SYMBOLS, PAYTABLE, SYM } from '../game/symbols.js';
+import { formatGameNumber, parseGameNumber } from '../game/rng.js';
+
+const $ = (id) => document.getElementById(id);
+const money = (v) => v.toFixed(2);
+
+export class Hud {
+  constructor(handlers) {
+    this.h = handlers;
+    this.el = {
+      credits: $('m-credits'),
+      bet: $('m-bet'),
+      win: $('m-win'),
+      winBox: document.querySelector('.meter-win'),
+      stake: $('m-stake'),
+      lines: $('m-lines'),
+      seed: $('m-seed'),
+      seedInput: $('seed-input'),
+      seedHistory: $('seed-history'),
+      spin: $('btn-spin'),
+      spinSub: $('btn-spin-sub'),
+      auto: $('btn-auto'),
+      mute: $('btn-mute'),
+      free: $('f-free'),
+      freeValue: $('f-free-value'),
+      nudge: $('f-nudge'),
+      nudgeValue: $('f-nudge-value'),
+      hold: $('f-hold'),
+      paytable: $('paytable'),
+      payGrid: $('pay-grid'),
+    };
+
+    this._wire();
+    this._buildPaytable();
+    this.history = [];
+  }
+
+  _wire() {
+    this.el.spin.addEventListener('click', () => this.h.onSpin());
+    $('btn-max').addEventListener('click', () => this.h.onMaxBet());
+    this.el.auto.addEventListener('click', () => this.h.onAuto());
+    this.el.mute.addEventListener('click', () => this.h.onMute());
+    $('btn-credit').addEventListener('click', () => this.h.onAddCredit());
+    $('btn-replay').addEventListener('click', () => this.h.onReplay());
+
+    $('btn-paytable').addEventListener('click', () => { this.el.paytable.hidden = false; });
+    $('btn-close-paytable').addEventListener('click', () => { this.el.paytable.hidden = true; });
+    this.el.paytable.addEventListener('click', (e) => {
+      if (e.target === this.el.paytable) this.el.paytable.hidden = true;
+    });
+
+    document.querySelectorAll('[data-act]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const act = btn.dataset.act;
+        if (act === 'stake-up') this.h.onStakeStep(1);
+        if (act === 'stake-down') this.h.onStakeStep(-1);
+        if (act === 'lines-up') this.h.onLinesStep(1);
+        if (act === 'lines-down') this.h.onLinesStep(-1);
+      });
+    });
+
+    this.el.seedInput.addEventListener('change', () => {
+      const parsed = parseGameNumber(this.el.seedInput.value);
+      this.h.onForceSeed(parsed);
+      this.el.seedInput.value = parsed === null ? '' : formatGameNumber(parsed);
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT') return;
+      if (e.code === 'Space' || e.code === 'Enter') {
+        e.preventDefault();
+        this.h.onSpin();
+      }
+      if (e.code === 'KeyP') this.el.paytable.hidden = !this.el.paytable.hidden;
+      if (e.code === 'Escape') this.el.paytable.hidden = true;
+      if (e.code >= 'Digit1' && e.code <= 'Digit5') this.h.onReelKey(Number(e.code.slice(-1)) - 1);
+    });
+  }
+
+  _buildPaytable() {
+    const frag = document.createDocumentFragment();
+    for (const def of SYMBOLS) {
+      const pays = PAYTABLE[def.id];
+      const row = document.createElement('div');
+      row.className = 'pay-row';
+
+      const swatch = document.createElement('div');
+      swatch.className = 'pay-swatch';
+      const hex = `#${def.color.toString(16).padStart(6, '0')}`;
+      swatch.style.background = hex;
+      swatch.style.color = hex;
+
+      const name = document.createElement('div');
+      name.className = 'pay-name';
+      name.textContent = def.name;
+
+      const values = document.createElement('div');
+      values.className = 'pay-values';
+      if (pays) values.textContent = pays.map((p) => `×${p}`).join(' / ');
+      else if (def.id === SYM.SCATTER) values.textContent = '×2 / ×10 / ×50';
+      else values.textContent = '—';
+
+      row.append(swatch, name, values);
+      frag.append(row);
+    }
+    this.el.payGrid.append(frag);
+  }
+
+  /** Reflect machine + presentation state onto the DOM. */
+  sync(machine, ui) {
+    this.el.credits.textContent = money(machine.credits);
+    this.el.bet.textContent = money(machine.totalStake);
+    this.el.win.textContent = money(ui.displayWin ?? machine.lastWin);
+    this.el.stake.textContent = money(machine.stakePerLine);
+    this.el.lines.textContent = String(machine.lines);
+    this.el.spinSub.textContent = machine.inFreeSpins ? 'FREE' : money(machine.totalStake);
+
+    this.el.spin.disabled = !ui.spinEnabled;
+    this.el.spin.classList.toggle('nudging', ui.mode === 'nudge');
+    this.el.spin.classList.toggle('stopping', ui.mode === 'spinning');
+    this.el.spin.querySelector('.btn-spin-label').textContent = ui.spinLabel ?? 'Spin';
+
+    const betLocked = ui.mode !== 'idle' || machine.inFreeSpins;
+    document.querySelectorAll('[data-act]').forEach((b) => { b.disabled = betLocked; });
+
+    this.el.free.hidden = machine.freeSpinsLeft <= 0;
+    this.el.freeValue.textContent = String(machine.freeSpinsLeft);
+    this.el.nudge.hidden = machine.nudgesLeft <= 0;
+    this.el.nudgeValue.textContent = String(machine.nudgesLeft);
+    this.el.hold.hidden = !machine.holdsAvailable;
+
+    this.el.auto.classList.toggle('on', !!ui.autoplay);
+    this.el.auto.textContent = ui.autoplay ? `Auto ${ui.autoLeft}` : 'Auto ×10';
+  }
+
+  setSeed(gameNumber) {
+    const text = formatGameNumber(gameNumber);
+    this.el.seed.textContent = text;
+    this.history.unshift(gameNumber);
+    this.history = this.history.slice(0, 8);
+    this.el.seedHistory.replaceChildren(...this.history.map((n) => {
+      const b = document.createElement('button');
+      b.textContent = formatGameNumber(n);
+      b.title = 'Replay this game number';
+      b.addEventListener('click', () => this.h.onForceSeed(n, true));
+      return b;
+    }));
+  }
+
+  setForcedSeed(value) {
+    this.el.seedInput.value = value === null ? '' : formatGameNumber(value);
+  }
+
+  setMuted(muted) {
+    this.el.mute.textContent = muted ? 'Sound off' : 'Sound on';
+    this.el.mute.classList.toggle('on', !muted);
+  }
+
+  flashWin() {
+    this.el.winBox.classList.remove('hot');
+    void this.el.winBox.offsetWidth;
+    this.el.winBox.classList.add('hot');
+  }
+}

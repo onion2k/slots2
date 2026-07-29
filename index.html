@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+    <title>Neon Drums — 3D Slots</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>🎰</text></svg>" />
+  </head>
+  <body>
+    <canvas id="scene"></canvas>
+
+    <div id="hud" class="hud">
+      <aside class="panel panel-left">
+        <div class="feature" id="f-free" hidden>
+          <span class="feature-title">Free spins</span>
+          <span class="feature-value" id="f-free-value">0</span>
+          <span class="feature-note">×3 on all line wins</span>
+        </div>
+        <div class="feature feature-nudge" id="f-nudge" hidden>
+          <span class="feature-title">Nudges</span>
+          <span class="feature-value" id="f-nudge-value">0</span>
+          <span class="feature-note">Click a reel to nudge it down</span>
+        </div>
+        <div class="feature feature-hold" id="f-hold" hidden>
+          <span class="feature-title">Hold</span>
+          <span class="feature-note">Pick reels to keep, then spin</span>
+        </div>
+      </aside>
+
+      <aside class="panel panel-right">
+        <div class="rng-box">
+          <span class="rng-label">Game number</span>
+          <span class="rng-value" id="m-seed">—</span>
+          <div class="rng-actions">
+            <button class="mini" id="btn-replay" title="Play the same number again">Replay</button>
+            <button class="mini" id="btn-paytable">Paytable</button>
+          </div>
+          <label class="rng-force">
+            <span>Force next</span>
+            <input id="seed-input" maxlength="8" placeholder="hex e.g. 1A2B3C4D" spellcheck="false" />
+          </label>
+          <div class="rng-history" id="seed-history"></div>
+        </div>
+      </aside>
+
+      <!-- Split into two clusters so the cabinet's own 3D button deck stays
+           visible and clickable through the gap in the middle. -->
+      <footer class="hud-bottom">
+        <div class="cluster cluster-left">
+          <div class="hud-meters">
+            <div class="meter">
+              <span class="meter-label">Credits</span>
+              <span class="meter-value" id="m-credits">0.00</span>
+            </div>
+            <div class="meter">
+              <span class="meter-label">Total bet</span>
+              <span class="meter-value" id="m-bet">0.00</span>
+            </div>
+            <div class="meter meter-win">
+              <span class="meter-label">Win</span>
+              <span class="meter-value" id="m-win">0.00</span>
+            </div>
+          </div>
+          <div class="cluster-row">
+            <div class="control">
+              <span class="control-label">Stake / line</span>
+              <div class="stepper">
+                <button data-act="stake-down" aria-label="Lower stake">−</button>
+                <span class="stepper-value" id="m-stake">0.20</span>
+                <button data-act="stake-up" aria-label="Raise stake">+</button>
+              </div>
+            </div>
+            <div class="control">
+              <span class="control-label">Win lines</span>
+              <div class="stepper">
+                <button data-act="lines-down" aria-label="Fewer lines">−</button>
+                <span class="stepper-value" id="m-lines">20</span>
+                <button data-act="lines-up" aria-label="More lines">+</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="cluster cluster-right">
+          <div class="cluster-row">
+            <div class="control control-stack">
+              <button class="wide" id="btn-max">Max bet</button>
+              <button class="wide" id="btn-auto">Auto ×10</button>
+            </div>
+            <div class="control control-stack">
+              <button class="wide" id="btn-mute">Sound on</button>
+              <button class="wide" id="btn-credit">+100 credits</button>
+            </div>
+          </div>
+          <button class="btn-spin" id="btn-spin">
+            <span class="btn-spin-label">Spin</span>
+            <span class="btn-spin-sub" id="btn-spin-sub">4.00</span>
+          </button>
+        </div>
+      </footer>
+    </div>
+
+    <div class="modal" id="paytable" hidden>
+      <div class="modal-inner">
+        <button class="modal-close" id="btn-close-paytable" aria-label="Close">×</button>
+        <h2>Paytable</h2>
+        <div class="pay-grid" id="pay-grid"></div>
+        <h3>Features</h3>
+        <ul class="pay-notes">
+          <li><b>Wild</b> substitutes for every symbol except Scatter.</li>
+          <li><b>Scatter</b> pays anywhere: 3 = ×2, 4 = ×10, 5 = ×50 total bet, and awards 8 / 12 / 20 free spins.</li>
+          <li><b>Free spins</b> multiply every line win by ×3 and can retrigger.</li>
+          <li><b>Nudges</b> are offered on some losing spins — nudge a reel down one symbol to build a win.</li>
+          <li><b>Holds</b> let you keep up to four reels for the next spin.</li>
+          <li>Line wins pay left to right on adjacent reels, on played lines only.</li>
+        </ul>
+        <h3>Fairness</h3>
+        <p class="pay-notes">
+          Every spin is decided by one 32-bit game number shown on the right. The
+          reel stops, nudge awards and free-spin triggers are all derived from it,
+          so replaying a number replays the outcome exactly.
+        </p>
+      </div>
+    </div>
+
+    <div class="boot" id="boot">
+      <div class="boot-inner">
+        <h1>Neon Drums</h1>
+        <p>3D reel drums · bloom lighting · dot matrix marquee</p>
+        <button id="btn-boot">Insert coin</button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

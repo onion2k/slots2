@@ -1,0 +1,361 @@
+/**
+ * Slot machine rules engine.
+ *
+ * Everything the machine decides for a spin comes out of `resolveSpin`, which
+ * is a pure function of (game number, stake, lines, free-spin flag). The class
+ * below only tracks bankroll and feature state on top of it.
+ */
+
+import { Rng } from './rng.js';
+import {
+  REEL_COUNT, ROW_COUNT, PAYLINES, PAYTABLE, SCATTER_PAYS, SCATTER_FREE_SPINS,
+  FREE_SPIN_MULTIPLIER, SYM, symbolAt, stripLength,
+} from './symbols.js';
+
+/** Strip indices visible on a reel, top row first, for a given stop position. */
+export function visibleIndices(stop) {
+  return [stop + 1, stop, stop - 1];
+}
+
+/** Build the 5x3 window (window[reel][row], row 0 = top) from five stops. */
+export function buildWindow(stops) {
+  const win = [];
+  for (let reel = 0; reel < REEL_COUNT; reel++) {
+    const col = visibleIndices(stops[reel]).map((i) => symbolAt(reel, i));
+    win.push(col);
+  }
+  return win;
+}
+
+/** Best paying combination on one line, honouring wild substitution. */
+function evaluateLine(symbols) {
+  const candidates = new Set();
+  if (symbols[0] === SYM.SCATTER) return null;
+  candidates.add(symbols[0]);
+  for (const s of symbols) {
+    if (s !== SYM.WILD && s !== SYM.SCATTER) {
+      candidates.add(s);
+      break;
+    }
+  }
+
+  let best = null;
+  for (const target of candidates) {
+    if (target === SYM.SCATTER) continue;
+    let count = 0;
+    for (const s of symbols) {
+      if (s === target || s === SYM.WILD) count++;
+      else break;
+    }
+    if (count < 3) continue;
+    const pay = PAYTABLE[target]?.[count - 3] ?? 0;
+    if (pay > 0 && (!best || pay > best.pay)) {
+      best = { symbol: target, count, pay, wild: symbols.slice(0, count).includes(SYM.WILD) };
+    }
+  }
+  return best;
+}
+
+/** Score a window: line wins, scatter win and any free spins triggered. */
+export function evaluateWindow(window, stakePerLine, lines, freeSpin) {
+  const totalStake = stakePerLine * lines;
+  const multiplier = freeSpin ? FREE_SPIN_MULTIPLIER : 1;
+  const wins = [];
+  let lineWin = 0;
+
+  for (let i = 0; i < lines; i++) {
+    const pattern = PAYLINES[i];
+    const symbols = pattern.map((row, reel) => window[reel][row]);
+    const result = evaluateLine(symbols);
+    if (!result) continue;
+    const amount = result.pay * stakePerLine * multiplier;
+    lineWin += amount;
+    wins.push({
+      line: i,
+      pattern,
+      symbol: result.symbol,
+      count: result.count,
+      amount,
+      cells: pattern.slice(0, result.count).map((row, reel) => ({ reel, row })),
+    });
+  }
+
+  let scatterCount = 0;
+  const scatterCells = [];
+  for (let reel = 0; reel < REEL_COUNT; reel++) {
+    for (let row = 0; row < ROW_COUNT; row++) {
+      if (window[reel][row] === SYM.SCATTER) {
+        scatterCount++;
+        scatterCells.push({ reel, row });
+      }
+    }
+  }
+
+  const scatterWin = (SCATTER_PAYS[scatterCount] ?? 0) * totalStake;
+  const freeSpinsAwarded = SCATTER_FREE_SPINS[scatterCount] ?? 0;
+
+  return {
+    wins,
+    lineWin,
+    scatterCount,
+    scatterCells,
+    scatterWin,
+    freeSpinsAwarded,
+    total: lineWin + scatterWin,
+    multiplier,
+  };
+}
+
+/**
+ * The one call that turns a game number into an outcome. Deterministic:
+ * identical arguments always produce an identical result object.
+ */
+export function resolveSpin({ gameNumber, stakePerLine, lines, freeSpin = false, heldReels = null, heldStops = null }) {
+  const rng = new Rng(gameNumber);
+  const stopRng = rng.derive('stops');
+
+  const stops = [];
+  for (let reel = 0; reel < REEL_COUNT; reel++) {
+    const held = heldReels && heldReels[reel];
+    // The stop is drawn for every reel whether held or not, so holding a reel
+    // never shifts the numbers the other reels would have consumed.
+    const drawn = stopRng.int(stripLength(reel));
+    stops.push(held ? heldStops[reel] : drawn);
+  }
+
+  const window = buildWindow(stops);
+  const score = evaluateWindow(window, stakePerLine, lines, freeSpin);
+
+  // Feature offers are drawn from their own streams and only apply to losing
+  // base-game spins, so they never dilute a paying result.
+  const featureRng = rng.derive('features');
+  let nudges = 0;
+  let holdOffer = false;
+
+  if (!freeSpin && score.total === 0 && score.freeSpinsAwarded === 0) {
+    const roll = featureRng.float();
+    if (roll < 0.04) nudges = 3;
+    else if (roll < 0.10) nudges = 2;
+    else if (roll < 0.22) nudges = 1;
+
+    if (nudges === 0 && featureRng.chance(0.25)) holdOffer = true;
+  }
+
+  return {
+    gameNumber: gameNumber >>> 0,
+    stakePerLine,
+    lines,
+    freeSpin,
+    stops,
+    window,
+    score,
+    nudges,
+    holdOffer,
+  };
+}
+
+/** Re-score an outcome after the player has nudged reels. */
+export function applyNudge(outcome, reel) {
+  const stops = outcome.stops.slice();
+  stops[reel] = stops[reel] + 1;
+  const window = buildWindow(stops);
+  const score = evaluateWindow(window, outcome.stakePerLine, outcome.lines, outcome.freeSpin);
+  return { ...outcome, stops, window, score, nudged: true };
+}
+
+export const MACHINE_STATE = {
+  IDLE: 'idle',
+  SPINNING: 'spinning',
+  NUDGING: 'nudging',
+  HOLDING: 'holding',
+  PAYING: 'paying',
+};
+
+/**
+ * Bankroll + feature state. Holds no rendering concerns; the presentation layer
+ * polls it and reacts to the events it emits.
+ */
+export class SlotMachine {
+  constructor({ credits = 100, stakePerLine = 0.2, lines = 20 } = {}) {
+    this.credits = credits;
+    this.stakePerLine = stakePerLine;
+    this.lines = lines;
+    this.state = MACHINE_STATE.IDLE;
+
+    this.outcome = null;
+    this.lastWin = 0;
+    this.totalWon = 0;
+    this.totalStaked = 0;
+    this.spinCount = 0;
+
+    this.freeSpinsLeft = 0;
+    this.freeSpinTotal = 0;
+    this.freeSpinWinnings = 0;
+    this.nudgesLeft = 0;
+    this.nudgesUsed = 0;
+    this.heldReels = new Array(REEL_COUNT).fill(false);
+    this.holdsAvailable = false;
+    this.consecutiveHolds = 0;
+    this.lastStops = null;
+  }
+
+  get totalStake() {
+    return round2(this.stakePerLine * this.lines);
+  }
+
+  get inFreeSpins() {
+    return this.freeSpinsLeft > 0;
+  }
+
+  canSpin() {
+    if (this.state !== MACHINE_STATE.IDLE) return false;
+    if (this.inFreeSpins) return true;
+    return this.credits >= this.totalStake - 1e-9;
+  }
+
+  setStake(value) {
+    if (this.state !== MACHINE_STATE.IDLE || this.inFreeSpins) return false;
+    this.stakePerLine = value;
+    return true;
+  }
+
+  setLines(value) {
+    if (this.state !== MACHINE_STATE.IDLE || this.inFreeSpins) return false;
+    this.lines = value;
+    return true;
+  }
+
+  /** At most REEL_COUNT - 1 reels may be held, so something always respins. */
+  toggleHold(reel) {
+    if (!this.holdsAvailable || this.state !== MACHINE_STATE.IDLE) return false;
+    if (!this.heldReels[reel] && this.heldReels.filter(Boolean).length >= REEL_COUNT - 1) return false;
+    this.heldReels[reel] = !this.heldReels[reel];
+    return true;
+  }
+
+  /**
+   * Take the stake and resolve a spin. `gameNumber` is supplied by the caller so
+   * a player can replay a specific number.
+   */
+  spin(gameNumber) {
+    if (!this.canSpin()) return null;
+
+    const isFree = this.inFreeSpins;
+    const anyHeld = this.heldReels.some(Boolean);
+
+    if (!isFree) {
+      this.credits = round2(this.credits - this.totalStake);
+      this.totalStaked = round2(this.totalStaked + this.totalStake);
+    } else {
+      this.freeSpinsLeft--;
+    }
+
+    const outcome = resolveSpin({
+      gameNumber,
+      stakePerLine: this.stakePerLine,
+      lines: this.lines,
+      freeSpin: isFree,
+      heldReels: anyHeld ? this.heldReels.slice() : null,
+      heldStops: anyHeld ? this.lastStops : null,
+    });
+
+    this.spinCount++;
+    this.outcome = outcome;
+    this.state = MACHINE_STATE.SPINNING;
+    this.lastWin = 0;
+    this.consecutiveHolds = anyHeld ? this.consecutiveHolds + 1 : 0;
+    this.heldReels.fill(false);
+    this.holdsAvailable = false;
+    this.nudgesLeft = 0;
+    this.nudgesUsed = 0;
+    return outcome;
+  }
+
+  /** Called by the presentation layer once the reels have physically stopped. */
+  settle() {
+    const outcome = this.outcome;
+    if (!outcome) return null;
+
+    this.lastStops = outcome.stops.slice();
+
+    if (outcome.nudges > 0) {
+      this.nudgesLeft = outcome.nudges;
+      this.state = MACHINE_STATE.NUDGING;
+      return { kind: 'nudges', count: outcome.nudges };
+    }
+    return this.finishSpin();
+  }
+
+  nudge(reel) {
+    if (this.state !== MACHINE_STATE.NUDGING || this.nudgesLeft <= 0) return null;
+    this.nudgesLeft--;
+    this.nudgesUsed++;
+    this.outcome = applyNudge(this.outcome, reel);
+    this.lastStops = this.outcome.stops.slice();
+    return this.outcome;
+  }
+
+  endNudges() {
+    if (this.state !== MACHINE_STATE.NUDGING) return null;
+    this.nudgesLeft = 0;
+    return this.finishSpin();
+  }
+
+  /** Award the win and set up whatever feature follows. */
+  finishSpin() {
+    const outcome = this.outcome;
+    const score = outcome.score;
+    this.state = MACHINE_STATE.PAYING;
+    this.lastWin = round2(score.total);
+
+    if (this.lastWin > 0) {
+      this.credits = round2(this.credits + this.lastWin);
+      this.totalWon = round2(this.totalWon + this.lastWin);
+      if (outcome.freeSpin) this.freeSpinWinnings = round2(this.freeSpinWinnings + this.lastWin);
+    }
+
+    let freeSpinsAdded = 0;
+    if (score.freeSpinsAwarded > 0) {
+      freeSpinsAdded = score.freeSpinsAwarded;
+      if (!this.inFreeSpins && !outcome.freeSpin) {
+        this.freeSpinWinnings = 0;
+        this.freeSpinTotal = freeSpinsAdded;
+      } else {
+        this.freeSpinTotal += freeSpinsAdded;
+      }
+      this.freeSpinsLeft += freeSpinsAdded;
+    }
+
+    // Holds are only offered on a dead base spin, and never twice in a row more
+    // than twice, which stops the player from parking a good reel forever.
+    if (outcome.holdOffer && this.lastWin === 0 && !outcome.freeSpin && this.consecutiveHolds < 2) {
+      this.holdsAvailable = true;
+    }
+
+    const freeSpinsEnded = outcome.freeSpin && this.freeSpinsLeft === 0 && freeSpinsAdded === 0;
+
+    return {
+      kind: 'settled',
+      win: this.lastWin,
+      wins: score.wins,
+      scatterCount: score.scatterCount,
+      freeSpinsAdded,
+      freeSpinsEnded,
+      freeSpinWinnings: this.freeSpinWinnings,
+      holdsAvailable: this.holdsAvailable,
+    };
+  }
+
+  /** Presentation layer signals it has finished celebrating. */
+  ready() {
+    this.state = MACHINE_STATE.IDLE;
+  }
+
+  addCredits(amount) {
+    this.credits = round2(this.credits + amount);
+  }
+}
+
+export function round2(v) {
+  return Math.round(v * 100) / 100;
+}

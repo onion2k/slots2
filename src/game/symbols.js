@@ -1,0 +1,105 @@
+/**
+ * Symbol set, reel strips and paytable.
+ *
+ * Reel strips are fixed data: a spin outcome is nothing more than five stop
+ * positions into these strips, so an outcome is fully described by five small
+ * integers and can be recreated from the game number alone.
+ */
+
+export const SYM = {
+  CHERRY: 0,
+  LEMON: 1,
+  GRAPE: 2,
+  BELL: 3,
+  BAR: 4,
+  SEVEN: 5,
+  DIAMOND: 6,
+  WILD: 7,
+  SCATTER: 8,
+};
+
+export const SYMBOLS = [
+  { id: SYM.CHERRY, key: 'CHERRY', name: 'Cherry', color: 0xff2d55, glow: 0x6b0018 },
+  { id: SYM.LEMON, key: 'LEMON', name: 'Lemon', color: 0xffd60a, glow: 0x6b5200 },
+  { id: SYM.GRAPE, key: 'GRAPE', name: 'Grape', color: 0xa855f7, glow: 0x3b0a63 },
+  { id: SYM.BELL, key: 'BELL', name: 'Bell', color: 0xffb300, glow: 0x6b4000 },
+  { id: SYM.BAR, key: 'BAR', name: 'Bar', color: 0xf5f0e6, glow: 0x555044 },
+  { id: SYM.SEVEN, key: 'SEVEN', name: 'Seven', color: 0xff3b30, glow: 0x7a0d06 },
+  { id: SYM.DIAMOND, key: 'DIAMOND', name: 'Diamond', color: 0x40e0ff, glow: 0x00566b },
+  { id: SYM.WILD, key: 'WILD', name: 'Wild', color: 0xff00d4, glow: 0x6b0059 },
+  { id: SYM.SCATTER, key: 'SCATTER', name: 'Scatter', color: 0xffe066, glow: 0x7a6000 },
+];
+
+export const REEL_COUNT = 5;
+export const ROW_COUNT = 3;
+
+/**
+ * Per-reel strips. Wilds are absent from reel 1 and 5 and scatters are thinned
+ * on the middle reels, which is what keeps the hit rate sane.
+ */
+const C = SYM.CHERRY, L = SYM.LEMON, G = SYM.GRAPE, B = SYM.BELL,
+  R = SYM.BAR, S7 = SYM.SEVEN, D = SYM.DIAMOND, W = SYM.WILD, SC = SYM.SCATTER;
+
+export const REEL_STRIPS = [
+  [C, L, B, G, S7, C, R, L, D, G, C, B, L, SC, G, R, C, S7, L, B, G, C, D, L, R, G, B, C, L, S7, G, R],
+  [L, G, C, B, R, S7, L, W, G, C, D, B, L, G, SC, R, C, S7, G, L, B, D, C, R, L, G, B, W, C, S7, L, G],
+  [G, C, R, L, B, D, G, S7, C, W, L, B, G, R, SC, C, L, D, G, B, S7, L, C, R, G, W, B, L, C, G, D, S7],
+  [B, L, G, C, S7, R, B, W, L, D, G, C, B, L, SC, S7, G, R, C, L, B, D, G, S7, C, W, L, R, B, G, C, L],
+  [R, C, L, B, G, D, S7, C, R, L, G, B, SC, C, S7, L, D, G, R, B, C, L, G, S7, C, B, L, R, G, D, C, S7],
+];
+
+/** Line pays as a multiple of the per-line stake: [x3, x4, x5]. */
+export const PAYTABLE = {
+  [SYM.CHERRY]: [5, 15, 50],
+  [SYM.LEMON]: [6, 18, 60],
+  [SYM.GRAPE]: [10, 30, 90],
+  [SYM.BELL]: [12, 50, 150],
+  [SYM.BAR]: [18, 75, 240],
+  [SYM.SEVEN]: [30, 125, 500],
+  [SYM.DIAMOND]: [50, 250, 1000],
+  [SYM.WILD]: [75, 375, 1250],
+};
+
+/** Scatters pay on total stake, anywhere on the reels. */
+export const SCATTER_PAYS = { 3: 2, 4: 10, 5: 50 };
+export const SCATTER_FREE_SPINS = { 3: 8, 4: 12, 5: 20 };
+export const FREE_SPIN_MULTIPLIER = 3;
+
+/** 20 paylines over the 5x3 window. Each entry is the row index per reel. */
+export const PAYLINES = [
+  [1, 1, 1, 1, 1],
+  [0, 0, 0, 0, 0],
+  [2, 2, 2, 2, 2],
+  [0, 1, 2, 1, 0],
+  [2, 1, 0, 1, 2],
+  [0, 0, 1, 0, 0],
+  [2, 2, 1, 2, 2],
+  [1, 0, 0, 0, 1],
+  [1, 2, 2, 2, 1],
+  [1, 0, 1, 0, 1],
+  [1, 2, 1, 2, 1],
+  [0, 1, 1, 1, 0],
+  [2, 1, 1, 1, 2],
+  [0, 1, 0, 1, 0],
+  [2, 1, 2, 1, 2],
+  [1, 1, 0, 1, 1],
+  [1, 1, 2, 1, 1],
+  [0, 2, 0, 2, 0],
+  [2, 0, 2, 0, 2],
+  [0, 0, 2, 0, 0],
+];
+
+/** Selectable line counts - the player always plays lines 1..n in order. */
+export const LINE_OPTIONS = [1, 3, 5, 9, 15, 20];
+
+/** Selectable stake per line, in credits. */
+export const STAKE_OPTIONS = [0.1, 0.2, 0.5, 1, 2, 5, 10];
+
+export function symbolAt(reel, index) {
+  const strip = REEL_STRIPS[reel];
+  return strip[((index % strip.length) + strip.length) % strip.length];
+}
+
+export function stripLength(reel) {
+  return REEL_STRIPS[reel].length;
+}
