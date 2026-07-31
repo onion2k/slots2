@@ -261,36 +261,6 @@ html, body {
   min-width: 0;
 }
 
-/* ---------- reel picker (nudge / hold) ---------- */
-
-.reel-picks {
-  display: flex;
-  gap: 6px;
-  pointer-events: auto;
-}
-
-.reel-picks[hidden] { display: none; }
-
-.reel-picks button {
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  font-family: var(--mono);
-  font-size: 15px;
-  border-radius: 8px;
-}
-
-.reel-picks button.on {
-  border-color: var(--magenta);
-  box-shadow: 0 0 14px rgba(255, 43, 214, 0.55);
-  color: #fff;
-}
-
-.reel-picks button.nudge {
-  border-color: var(--gold);
-  box-shadow: 0 0 14px rgba(255, 196, 0, 0.5);
-}
-
 .control {
   background: var(--panel);
   border: 1px solid var(--panel-line);
@@ -538,8 +508,6 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   .feature-note { display: none; }
   .feature { padding: 4px 8px; }
   .feature-value { font-size: 17px; }
-  .reel-picks { width: 100%; gap: 4px; }
-  .reel-picks button { width: 100%; height: 34px; font-size: 13px; }
 }
 
 /* Landscape phones: vertical space is the constraint, not horizontal, so the
@@ -567,5 +535,4 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   .rng-box { width: auto; padding: 6px 10px; }
   .rng-value { font-size: 14px; margin: 0 0 5px; }
   .rng-actions { flex-direction: row; margin-bottom: 0; }
-  .reel-picks button { width: 34px; height: 34px; font-size: 13px; }
 }

@@ -124,9 +124,7 @@ function setForcedSeed(value, playNow = false) {
 
 stage.onButton((name) => {
   audio.resume();
-  if (name === 'spin') handleSpinPress();
-  else if (name === 'collect') skipRequested = true;
-  else if (name.startsWith('reel-')) handleReelPress(Number(name.slice(5)));
+  if (name.startsWith('reel-')) handleReelPress(Number(name.slice(5)));
 });
 
 function handleSpinPress() {
@@ -415,11 +413,10 @@ function syncUi() {
     spinLabel: mode === 'nudge' ? 'Done' : mode === 'paying' ? 'Skip' : machine.inFreeSpins ? 'Free' : 'Spin',
     autoplay: autoLeft > 0,
     autoLeft,
-    reelPickActive: mode === 'nudge' || (mode === 'idle' && machine.holdsAvailable),
   };
   hud.sync(machine, ui);
 
-  const canPickReel = ui.reelPickActive;
+  const canPickReel = mode === 'nudge' || (mode === 'idle' && machine.holdsAvailable);
   for (let i = 0; i < REEL_COUNT; i++) {
     stage.setButton(`reel-${i}`, {
       enabled: canPickReel,
@@ -427,8 +424,6 @@ function syncUi() {
       color: mode === 'nudge' ? 0xffc400 : machine.heldReels[i] ? 0xff2bd6 : 0x1f6feb,
     });
   }
-  stage.setButton('spin', { enabled: ui.spinEnabled, lit: mode === 'idle' });
-  stage.setButton('collect', { enabled: mode === 'paying' || mode === 'nudge', lit: false });
 }
 
 // ---------------------------------------------------------------------------

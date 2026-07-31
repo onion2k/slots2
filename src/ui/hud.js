@@ -35,9 +35,8 @@ export class Hud {
       hold: $('f-hold'),
       paytable: $('paytable'),
       payGrid: $('pay-grid'),
-      reelPicks: $('reel-picks'),
-      reelButtons: [...$('reel-picks').querySelectorAll('[data-reel]')],
       bottom: document.querySelector('.hud-bottom'),
+      features: document.querySelector('.panel-left'),
       rngBox: document.querySelector('.rng-box'),
     };
 
@@ -68,10 +67,6 @@ export class Hud {
         if (act === 'lines-up') this.h.onLinesStep(1);
         if (act === 'lines-down') this.h.onLinesStep(-1);
       });
-    });
-
-    this.el.reelButtons.forEach((btn) => {
-      btn.addEventListener('click', () => this.h.onReelKey(Number(btn.dataset.reel)));
     });
 
     this.el.seedInput.addEventListener('change', () => {
@@ -146,15 +141,6 @@ export class Hud {
     this.el.nudgeValue.textContent = String(machine.nudgesLeft);
     this.el.hold.hidden = !machine.holdsAvailable;
 
-    this.el.reelPicks.hidden = !ui.reelPickActive;
-    if (ui.reelPickActive) {
-      for (let i = 0; i < this.el.reelButtons.length; i++) {
-        const btn = this.el.reelButtons[i];
-        btn.classList.toggle('on', !!machine.heldReels[i]);
-        btn.classList.toggle('nudge', ui.mode === 'nudge');
-      }
-    }
-
     this.el.auto.classList.toggle('on', !!ui.autoplay);
     this.el.auto.textContent = ui.autoplay ? `Auto ${ui.autoLeft}` : 'Auto ×10';
   }
@@ -163,7 +149,7 @@ export class Hud {
   insets() {
     const bar = this.el.bottom.getBoundingClientRect();
     let top = 0;
-    for (const el of [this.el.reelPicks.parentElement, this.el.rngBox]) {
+    for (const el of [this.el.features, this.el.rngBox]) {
       const r = el.getBoundingClientRect();
       if (r.height > 0) top = Math.max(top, r.bottom);
     }

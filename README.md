@@ -15,15 +15,17 @@ Then open the printed URL. `npm run build` produces a static bundle in `dist/`.
 
 | Control | Where |
 | --- | --- |
-| Spin | The green button on the cabinet, the on-screen **Spin**, or `Space` |
-| Nudge / hold a reel | The five blue buttons on the cabinet deck, the numbered buttons in the HUD, or keys `1`–`5` |
+| Spin | The on-screen **Spin** button, or `Space` |
+| Nudge / hold a reel | The five buttons on the cabinet deck, or keys `1`–`5` |
 | Stake per line, win lines | Steppers, bottom left |
 | Paytable | Top right, or `P` |
 
-The numbered reel buttons only appear while a nudge or hold is on offer. They
-exist because on small screens the control bar covers the cabinet's own 3D
-button deck and there is no keyboard, which would otherwise make those two
-features unreachable.
+Each control lives in exactly one place: spinning is a DOM button, nudging and
+holding are the cabinet's own deck buttons. Those carry an invisible hit disc
+about 1.45x the visible cap - sized just inside the button pitch so neighbours
+never overlap - because on a phone the cap itself is only ~24px across. The
+camera framing keeps the deck clear of the control bar at every size, which is
+what makes them reachable there without duplicating them in the DOM.
 
 Stake runs 0.10 to 10.00 per line over 1, 3, 5, 9, 15 or 20 lines. Lines pay left
 to right on adjacent reels, on played lines only.
