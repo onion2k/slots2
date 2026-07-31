@@ -115,7 +115,7 @@ for (const sign of [-1, 1]) {
   rim.setParent(drum);
 }
 
-const spokeGeo = new Geometry(gl, roundedBox(REEL_WIDTH * 0.9, 0.05, 0.05, 0.02, 1));
+const spokeGeo = new Geometry(gl, roundedBox(REEL_WIDTH * 0.9, 0.05, 0.05, 0.02, 1, { size: 0.008, thickness: 0.008, segments: 1 }));
 const spokeMat = material({ color: 0x2a3040, emissive: 0x000000, emissiveIntensity: 0, metalness: 0.8, roughness: 0.4, opacity: 1 });
 for (let i = 0; i < 8; i++) {
   const a = (i / 8) * Math.PI * 2;

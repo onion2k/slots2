@@ -92,39 +92,127 @@ export function triangulate(pts) {
 // generators
 // ---------------------------------------------------------------------------
 
-/** Extrude a flat outline along Z, with flat-shaded caps and walls. */
-export function extrudePolygon(outline, depth = 0.2) {
+/**
+ * Offset a CCW outline inward by `distance`, mitred at the corners.
+ *
+ * The miter factor is clamped so a very sharp corner cannot fire the vertex off
+ * to infinity - the star's inner points and the 7's notch are sharp enough to
+ * matter.
+ */
+function insetOutline(pts, distance) {
+  const n = pts.length;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const prev = pts[(i - 1 + n) % n], cur = pts[i], next = pts[(i + 1) % n];
+    let e1x = cur[0] - prev[0], e1y = cur[1] - prev[1];
+    const l1 = Math.hypot(e1x, e1y) || 1; e1x /= l1; e1y /= l1;
+    let e2x = next[0] - cur[0], e2y = next[1] - cur[1];
+    const l2 = Math.hypot(e2x, e2y) || 1; e2x /= l2; e2y /= l2;
+
+    // Inward edge normals for a counter-clockwise outline.
+    const n1x = -e1y, n1y = e1x;
+    const n2x = -e2y, n2y = e2x;
+    let bx = n1x + n2x, by = n1y + n2y;
+    const bl = Math.hypot(bx, by);
+    if (bl < 1e-6) { bx = n1x; by = n1y; } else { bx /= bl; by /= bl; }
+
+    const miter = distance / Math.max(0.25, bx * n1x + by * n1y);
+    out.push([cur[0] + bx * miter, cur[1] + by * miter]);
+  }
+  return out;
+}
+
+/**
+ * Extrude a flat outline along Z, optionally with a chamfered edge.
+ *
+ * The bevel is what three's ExtrudeGeometry gives for free, and it is not
+ * cosmetic detail: the chamfer ring carries a normal between the cap and the
+ * wall, so it catches the key light and draws a bright edge around the symbol.
+ * Without it the shapes read noticeably flatter.
+ *
+ * Rings run from the cap plane (fully inset) round a quarter turn to the wall
+ * (not inset), matching three's cos/sin parameterisation.
+ */
+export function extrudePolygon(outline, depth = 0.2, bevel = {}) {
+  let pts = outline;
+  if (signedArea(pts) < 0) pts = [...pts].reverse();
+
   const half = depth / 2;
-  const tris = triangulate(outline);
+  const { size = 0, segments = 3 } = bevel;
+  const thickness = Math.min(bevel.thickness ?? size, half);
+  const bevelled = size > 0 && thickness > 0;
+
   const positions = [], normals = [], indices = [];
   let next = 0;
-
   const push = (p, n) => {
     positions.push(p[0], p[1], p[2]);
     normals.push(n[0], n[1], n[2]);
     return next++;
   };
-
-  for (const [a, b, c] of tris) {
-    // front cap
-    const fa = [outline[a][0], outline[a][1], half];
-    const fb = [outline[b][0], outline[b][1], half];
-    const fc = [outline[c][0], outline[c][1], half];
-    indices.push(push(fa, [0, 0, 1]), push(fb, [0, 0, 1]), push(fc, [0, 0, 1]));
-    // back cap, wound the other way
-    const ba = [outline[a][0], outline[a][1], -half];
-    const bb = [outline[b][0], outline[b][1], -half];
-    const bc = [outline[c][0], outline[c][1], -half];
-    indices.push(push(bc, [0, 0, -1]), push(bb, [0, 0, -1]), push(ba, [0, 0, -1]));
-  }
-
-  for (let i = 0, n = outline.length; i < n; i++) {
-    const p = outline[i], q = outline[(i + 1) % n];
-    const v0 = [p[0], p[1], half], v1 = [q[0], q[1], half];
-    const v2 = [q[0], q[1], -half], v3 = [p[0], p[1], -half];
+  /**
+   * Vertices must be given counter-clockwise as seen from OUTSIDE the surface.
+   * That makes faceNormal point outward and makes GL treat the face as
+   * front-facing, so it survives back-face culling. Getting this backwards is
+   * invisible in a normals debug view but silently culls the whole face.
+   */
+  const quad = (v0, v1, v2, v3) => {
     const nrm = faceNormal(v0, v1, v2);
     const a = push(v0, nrm), b = push(v1, nrm), c = push(v2, nrm), d = push(v3, nrm);
     indices.push(a, b, c, a, c, d);
+  };
+
+  // Rings of the chamfer, outermost (wall) last.
+  const rings = [];
+  if (bevelled) {
+    for (let k = 0; k <= segments; k++) {
+      const a = (k / segments) * (Math.PI / 2);
+      rings.push({ pts: insetOutline(pts, size * Math.cos(a)), z: half - thickness * Math.sin(a) });
+    }
+  } else {
+    rings.push({ pts, z: half });
+  }
+
+  const capPts = rings[0].pts;
+  const wallZ = rings[rings.length - 1].z;
+
+  // Caps, built on the innermost ring.
+  for (const [a, b, c] of triangulate(capPts)) {
+    const fa = [capPts[a][0], capPts[a][1], half];
+    const fb = [capPts[b][0], capPts[b][1], half];
+    const fc = [capPts[c][0], capPts[c][1], half];
+    indices.push(push(fa, [0, 0, 1]), push(fb, [0, 0, 1]), push(fc, [0, 0, 1]));
+    const ba = [capPts[a][0], capPts[a][1], -half];
+    const bb = [capPts[b][0], capPts[b][1], -half];
+    const bc = [capPts[c][0], capPts[c][1], -half];
+    indices.push(push(bc, [0, 0, -1]), push(bb, [0, 0, -1]), push(ba, [0, 0, -1]));
+  }
+
+  const n = pts.length;
+
+  // Chamfer rings, mirrored front and back.
+  for (let k = 0; k < rings.length - 1; k++) {
+    const inner = rings[k], outer = rings[k + 1];
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      quad(
+        [inner.pts[i][0], inner.pts[i][1], inner.z],
+        [outer.pts[i][0], outer.pts[i][1], outer.z],
+        [outer.pts[j][0], outer.pts[j][1], outer.z],
+        [inner.pts[j][0], inner.pts[j][1], inner.z],
+      );
+      quad(
+        [inner.pts[j][0], inner.pts[j][1], -inner.z],
+        [outer.pts[j][0], outer.pts[j][1], -outer.z],
+        [outer.pts[i][0], outer.pts[i][1], -outer.z],
+        [inner.pts[i][0], inner.pts[i][1], -inner.z],
+      );
+    }
+  }
+
+  // Straight wall between the two chamfers.
+  for (let i = 0; i < n; i++) {
+    const p = pts[i], q = pts[(i + 1) % n];
+    quad([p[0], p[1], -wallZ], [q[0], q[1], -wallZ], [q[0], q[1], wallZ], [p[0], p[1], wallZ]);
   }
 
   return build(positions, normals, indices);
@@ -161,8 +249,8 @@ export function lathe(profile, segments = 24) {
   return build(positions, normals, indices);
 }
 
-/** Box with rounded corners in the XY plane, extruded along Z. */
-export function roundedBox(w, h, d, radius = 0.08, cornerSegments = 4) {
+/** Box with rounded corners in the XY plane, extruded (and chamfered) along Z. */
+export function roundedBox(w, h, d, radius = 0.08, cornerSegments = 4, bevel = { size: 0.02, thickness: 0.02, segments: 2 }) {
   const r = Math.min(radius, w / 2, h / 2);
   const outline = [];
   const corners = [
@@ -177,7 +265,7 @@ export function roundedBox(w, h, d, radius = 0.08, cornerSegments = 4) {
       outline.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
     }
   }
-  return extrudePolygon(outline, d);
+  return extrudePolygon(outline, d, bevel);
 }
 
 export function octahedron(radius = 1) {

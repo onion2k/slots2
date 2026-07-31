@@ -14,6 +14,10 @@ import {
 } from './geometry.js';
 import { standardVertex, standardFragment, materialUniforms } from './lighting.js';
 
+// Matching three's EXTRUDE options, which is where the edge catch-lights come from.
+const BEVEL = { size: 0.035, thickness: 0.035, segments: 3 };
+const SMALL_BEVEL = { size: 0.015, thickness: 0.015, segments: 2 };
+
 const metal = (color, emissive, o = {}) => ({
   color, emissive, metalness: o.metalness ?? 0.9, roughness: o.roughness ?? 0.25,
   emissiveIntensity: o.emissiveIntensity ?? 0.6, opacity: o.opacity ?? 1,
@@ -68,7 +72,7 @@ function partsFor(id, geo) {
         { geometry: stemGeo, material: stemMat, position: [-0.2, 0.06, 0], rotation: [0, 0, Math.PI * 0.55] },
         { geometry: stemGeo, material: stemMat, position: [0.22, -0.04, 0.02], rotation: [0, 0, Math.PI * 0.32] },
         {
-          geometry: geo('leaf', () => extrudePolygon([[0, 0], [0.28, 0.14], [0.44, 0.02], [0.2, -0.12]], 0.05)),
+          geometry: geo('leaf', () => extrudePolygon([[0, 0], [0.28, 0.14], [0.44, 0.02], [0.2, -0.12]], 0.05, SMALL_BEVEL)),
           material: metal(0x4caf50, 0x123d15, { metalness: 0.2, roughness: 0.5, emissiveIntensity: 0.25 }),
           position: [0, 0.3, 0],
         },
@@ -116,9 +120,9 @@ function partsFor(id, geo) {
     }
     case SYM.BAR: {
       const barMat = metal(def.color, def.glow, { emissiveIntensity: 0.55, roughness: 0.22 });
-      const bar = geo('barBar', () => roundedBox(0.78, 0.11, 0.06, 0.05, 2));
+      const bar = geo('barBar', () => roundedBox(0.78, 0.11, 0.06, 0.05, 2, SMALL_BEVEL));
       const parts = [{
-        geometry: geo('barPlate', () => roundedBox(1.0, 0.56, 0.14, 0.12, 3)),
+        geometry: geo('barPlate', () => roundedBox(1.0, 0.56, 0.14, 0.12, 3, BEVEL)),
         material: metal(0x1b1b22, 0x000000, { metalness: 0.85, roughness: 0.3, emissiveIntensity: 0 }),
       }];
       for (let i = 0; i < 3; i++) {
@@ -131,7 +135,7 @@ function partsFor(id, geo) {
         geometry: geo('seven', () => extrudePolygon([
           [-0.34, 0.46], [0.36, 0.46], [0.36, 0.3], [0.06, -0.46],
           [-0.14, -0.46], [0.16, 0.28], [-0.34, 0.28],
-        ], 0.2)),
+        ], 0.2, BEVEL)),
         material: metal(def.color, def.glow, { emissiveIntensity: 0.7, roughness: 0.15 }),
       }];
     case SYM.DIAMOND:
@@ -153,13 +157,13 @@ function partsFor(id, geo) {
           [-0.5, 0.42], [-0.3, 0.42], [-0.16, -0.06], [0, 0.26], [0.16, -0.06],
           [0.3, 0.42], [0.5, 0.42], [0.26, -0.44], [0.08, -0.44], [0, -0.16],
           [-0.08, -0.44], [-0.26, -0.44],
-        ], 0.22)),
+        ], 0.22, BEVEL)),
         material: { color: def.color, emissive: def.color, emissiveIntensity: 0.9, metalness: 0.75, roughness: 0.2, opacity: 1 },
       }];
     case SYM.SCATTER:
       return [
         {
-          geometry: geo('scatterStar', () => extrudePolygon(starOutline(5, 0.52, 0.22), 0.18)),
+          geometry: geo('scatterStar', () => extrudePolygon(starOutline(5, 0.52, 0.22), 0.18, BEVEL)),
           material: { color: def.color, emissive: 0xffb300, emissiveIntensity: 1.0, metalness: 0.85, roughness: 0.18, opacity: 1 },
         },
         {
