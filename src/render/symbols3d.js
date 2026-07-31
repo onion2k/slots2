@@ -196,18 +196,17 @@ function buildSeven(def) {
 
 function buildDiamond(def) {
   const g = new THREE.Group();
-  // Deliberately NOT a transmissive material. `transmission` makes three.js
-  // render the entire opaque scene a second time into a transmission target
-  // every frame - it doubled the whole frame's draw calls for one small symbol.
-  // Clearcoat over a translucent standard material reads the same at this size.
-  const mat = new THREE.MeshPhysicalMaterial({
+  // Deliberately a standard material, not a physical one. `transmission` makes
+  // three.js render the entire opaque scene a second time into a transmission
+  // target every frame, and MeshPhysicalMaterial drags the whole physical shader
+  // path into the bundle - both for one symbol a few dozen pixels across. A low
+  // roughness standard material with some transparency reads the same at size.
+  const mat = new THREE.MeshStandardMaterial({
     color: def.color,
     emissive: def.glow,
     emissiveIntensity: 0.75,
-    metalness: 0.1,
-    roughness: 0.06,
-    clearcoat: 1,
-    clearcoatRoughness: 0.04,
+    metalness: 0.25,
+    roughness: 0.08,
     transparent: true,
     opacity: 0.82,
   });

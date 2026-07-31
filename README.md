@@ -154,6 +154,51 @@ Bloom costs ~1.2 ms and full-resolution rendering ~1.7 ms of the total, so both
 are viable knobs if a target device needs more headroom — drop
 `renderer.setPixelRatio` to 1.5 first.
 
+### Bundle size
+
+```bash
+npm run analyze
+```
+
+Builds with sourcemaps and attributes the bundle's bytes back to source modules
+(`scripts/analyze-bundle.js` decodes the VLQ mappings itself, so no extra
+dependency). Current split:
+
+| Asset | Raw | gzip | brotli |
+| --- | --- | --- | --- |
+| `three` chunk | 585 kB | 149 kB | 121 kB |
+| app chunk | 51 kB | 18 kB | 16 kB |
+| CSS | 10 kB | 2.8 kB | 2.4 kB |
+
+**Tree-shaking is working.** Loaders, the animation system, audio, skinning and
+most geometry classes are all absent from the build — verified by grepping the
+output. The floor is simply `WebGLRenderer` itself: a trivial three app (renderer,
+one mesh, one light) already costs 519 kB raw / 105 kB brotli, so the entire game
+adds only ~120 kB on top of it. Chasing app-level code size is therefore close to
+pointless; two things that do matter:
+
+- **Compression is worth more than any trimming.** 646 kB raw becomes 140 kB
+  brotli. A build plugin emits `.gz` and `.br` beside every text asset so a static
+  host can serve them directly (`brotli_static` / `gzip_static` in nginx, or the
+  equivalent) rather than compressing per request. It compresses the files *after*
+  they are written, because Vite finalises CSS after `generateBundle` and
+  compressing the in-memory asset there silently produces files that do not match
+  what is served.
+- **three is split into its own chunk.** First load is a couple of kB worse than
+  one combined file — compression likes a single stream — but a game-code change
+  then re-downloads 16 kB instead of 140 kB.
+
+What is left inside three is genuinely reachable: `WebXRManager` (~12 kB) is
+constructed by the renderer unconditionally, and the shader and uniform paths for
+material types the game never uses are reachable through `ShaderLib` and
+`WebGLPrograms`, which no bundler can shake into. Removing those means patching
+three itself for roughly 10–12 kB brotli — under 10% of transfer — in exchange for
+a pinned fork to maintain. Not currently judged worth it.
+
+Two app-level changes did come out of this: the `RoomEnvironment` map (already
+dialled down to 0.05 intensity) is gone, and the diamond uses
+`MeshStandardMaterial` rather than `MeshPhysicalMaterial`.
+
 ### Responsive layout
 
 The HUD is a CSS grid of named areas (`features` / `rng` / `controls`) rather

@@ -5,7 +5,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "simulate": "node scripts/simulate.js"
+    "simulate": "node scripts/simulate.js",
+    "analyze": "vite build --sourcemap && node scripts/analyze-bundle.js"
   },
   "keywords": [],
   "author": "",
