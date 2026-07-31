@@ -55,10 +55,13 @@ export default defineConfig({
   },
   build: {
     target: 'esnext',
+    // The OGL spike builds as a second entry so its bundle can be measured
+    // against the three.js one in the same run.
     // three barely changes between deploys while the game code changes often, so
     // splitting it out means shipping a game fix does not invalidate ~500 kB of
     // already-cached vendor code.
     rollupOptions: {
+      input: { main: 'index.html', prototype: 'prototype.html' },
       output: {
         manualChunks(id) {
           if (id.includes('/three/')) return 'three';
