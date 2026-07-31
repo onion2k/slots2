@@ -16,9 +16,14 @@ Then open the printed URL. `npm run build` produces a static bundle in `dist/`.
 | Control | Where |
 | --- | --- |
 | Spin | The green button on the cabinet, the on-screen **Spin**, or `Space` |
-| Nudge / hold a reel | The five blue buttons on the cabinet deck, or keys `1`–`5` |
+| Nudge / hold a reel | The five blue buttons on the cabinet deck, the numbered buttons in the HUD, or keys `1`–`5` |
 | Stake per line, win lines | Steppers, bottom left |
 | Paytable | Top right, or `P` |
+
+The numbered reel buttons only appear while a nudge or hold is on offer. They
+exist because on small screens the control bar covers the cabinet's own 3D
+button deck and there is no keyboard, which would otherwise make those two
+features unreachable.
 
 Stake runs 0.10 to 10.00 per line over 1, 3, 5, 9, 15 or 20 lines. Lines pay left
 to right on adjacent reels, on played lines only.
@@ -113,6 +118,67 @@ roughness that specular highlights don't blow out the frame.
 The dot matrix sizes its point sprites as `uSize * uScale / -viewZ` with
 `uScale = (bufferHeight / 2) / tan(fov / 2)`; the FOV term is what makes the dot
 diameter a real world-space measurement rather than an arbitrary pixel count.
+
+### Performance
+
+Measured at 1280×720 with `devicePixelRatio` 2, timed with a GPU sync:
+
+| | Draw calls | Triangles | ms/frame |
+| --- | --- | --- | --- |
+| Before | 1939 | 702k | 14.4 |
+| After | 330 | 101k | 5.7 |
+
+14.4 ms left almost nothing of the 16.7 ms frame budget. Two causes dominated,
+and both are easy to reintroduce by accident:
+
+- **`transmission` on the diamond.** Any transmissive material in the scene makes
+  three.js render the whole opaque scene a *second* time into a transmission
+  target — it alone doubled every draw call and triangle in the frame, for one
+  symbol a few dozen pixels across. It is now clearcoat + opacity instead. Think
+  hard before setting `transmission` on anything here.
+- **The drums draw 32 cells each but only ~7 face the camera.** The other 25 sit
+  behind the opaque drum body, where nothing culls them: they are inside the view
+  frustum, and WebGL has no automatic occlusion culling. Each strip position is a
+  group holding its symbol and tile, and `Reel._cullCells()` toggles `.visible`
+  on the front arc every time the angle changes.
+
+Beyond that: geometry and materials are shared rather than cloned per instance
+(160 reel tiles once meant 160 of each), the 26 marquee bulbs swap between two
+shared materials only when the chase advances, all lit win frames share one
+material so their pulse is a single uniform write, and the HUD caches its element
+lookups instead of re-querying on every sync.
+
+Bloom costs ~1.2 ms and full-resolution rendering ~1.7 ms of the total, so both
+are viable knobs if a target device needs more headroom — drop
+`renderer.setPixelRatio` to 1.5 first.
+
+### Responsive layout
+
+The HUD is a CSS grid of named areas (`features` / `rng` / `controls`) rather
+than absolutely positioned corners, so every region reflows instead of
+overlapping. Breakpoints at 1100 / 720 / 520 px, plus one on `max-height` for
+landscape phones, progressively merge the two bottom clusters into a single bar
+and strip the game-number panel back to a compact strip.
+
+The 3D view is part of being responsive, not separate from it. `Stage.resize()`
+solves for the camera distance that fits the cabinet on **both** axes:
+
+- The old code scaled a fixed distance by aspect ratio, which at 375 px wide gave
+  8.0 units of visible width for a 9.6-unit cabinet — the sides were cropped
+  while vertical space went unused.
+- Below an aspect of 1.1 only `CABINET_CORE_WIDTH` is fitted, letting the
+  decorative side wings run off the edge instead of shrinking everything.
+- The HUD reports how much of the top and bottom edges it occupies
+  (`Hud.insets()`, watched with a `ResizeObserver`). The cabinet is fitted into
+  the band those insets leave free and centred within it, so the controls never
+  sit over the reels. Fitting the full viewport and *then* shifting to clear the
+  HUD is what pushed the marquee off the top edge.
+- The free fraction is floored at 0.5 so a HUD-heavy small screen cannot zoom the
+  camera out indefinitely.
+
+Verified from 320×568 through 1600×900 including tablet portrait and landscape
+phone: no element overflows the viewport, and nothing overlaps the projected
+reel window at any size.
 
 ### Debug hook
 

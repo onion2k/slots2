@@ -415,10 +415,11 @@ function syncUi() {
     spinLabel: mode === 'nudge' ? 'Done' : mode === 'paying' ? 'Skip' : machine.inFreeSpins ? 'Free' : 'Spin',
     autoplay: autoLeft > 0,
     autoLeft,
+    reelPickActive: mode === 'nudge' || (mode === 'idle' && machine.holdsAvailable),
   };
   hud.sync(machine, ui);
 
-  const canPickReel = mode === 'nudge' || (mode === 'idle' && machine.holdsAvailable);
+  const canPickReel = ui.reelPickActive;
   for (let i = 0; i < REEL_COUNT; i++) {
     stage.setButton(`reel-${i}`, {
       enabled: canPickReel,
@@ -451,6 +452,19 @@ stage.matrix.setIdleMessages([
 initialBoard();
 hud.setMuted(false);
 syncUi();
+
+// The control bar's height changes as it wraps, so feed it back to the stage and
+// let it frame the cabinet in whatever space is left.
+const trackInsets = () => {
+  const { top, bottom } = hud.insets();
+  stage.setInsets(top, bottom);
+};
+const insetObserver = new ResizeObserver(trackInsets);
+insetObserver.observe(document.querySelector('.hud-bottom'));
+insetObserver.observe(document.querySelector('.panel-left'));
+insetObserver.observe(document.querySelector('.panel-right'));
+window.addEventListener('resize', trackInsets);
+trackInsets();
 
 const boot = document.getElementById('boot');
 document.getElementById('btn-boot').addEventListener('click', () => {

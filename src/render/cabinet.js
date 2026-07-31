@@ -20,6 +20,21 @@ const chrome = () => new THREE.MeshStandardMaterial({ color: 0xb2bccc, metalness
 const darkMetal = () => new THREE.MeshStandardMaterial({ color: 0x171a24, metalness: 0.75, roughness: 0.42 });
 const shell = () => new THREE.MeshStandardMaterial({ color: 0x2a1040, metalness: 0.5, roughness: 0.38 });
 
+let grilleRings = null;
+function grilleRingGeometry(r) {
+  if (!grilleRings) {
+    grilleRings = [];
+    for (let i = 0; i < 5; i++) grilleRings.push(new THREE.TorusGeometry(0.06 + i * 0.05, 0.012, 6, 20));
+  }
+  return grilleRings[r];
+}
+
+let grilleMat = null;
+function grilleMaterial() {
+  if (!grilleMat) grilleMat = darkMetal();
+  return grilleMat;
+}
+
 function neon(color, intensity = 3.2) {
   return new THREE.MeshStandardMaterial({
     color: 0xffffff, emissive: color, emissiveIntensity: intensity, metalness: 0.1, roughness: 0.5,
@@ -174,7 +189,7 @@ export function buildCabinet({ drumRadius }) {
     // Speaker grille.
     const grille = new THREE.Group();
     for (let r = 0; r < 5; r++) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.06 + r * 0.05, 0.012, 6, 24), darkMetal());
+      const ring = new THREE.Mesh(grilleRingGeometry(r), grilleMaterial());
       grille.add(ring);
     }
     grille.position.set(sign * (outerW / 2 + 0.2), outerH / 2 + 0.35, bezelZ + 0.3);
@@ -219,13 +234,15 @@ export function buildCabinet({ drumRadius }) {
   neonParts.push(topTube);
 
   // Bulb chase around the marquee.
-  const bulbMat = neon(0xfff0c0, 1.0);
+  // The chase only ever has two states, so two shared materials cover all the
+  // bulbs; cloning one per bulb was 26 materials to express an on/off flag.
+  const bulbMaterials = { lit: neon(0xfff0c0, 1.7), dim: neon(0xfff0c0, 0.15) };
   const bulbs = [];
-  const bulbGeo = new THREE.SphereGeometry(0.07, 12, 10);
+  const bulbGeo = new THREE.SphereGeometry(0.07, 10, 8);
   const bulbCount = 26;
   for (let i = 0; i < bulbCount; i++) {
     const t = i / bulbCount;
-    const bulb = new THREE.Mesh(bulbGeo, bulbMat.clone());
+    const bulb = new THREE.Mesh(bulbGeo, bulbMaterials.dim);
     const w = outerW + 1.0, h = 2.0;
     // Walk the perimeter of the marquee housing.
     const per = 2 * (w + h);
@@ -315,7 +332,7 @@ export function buildCabinet({ drumRadius }) {
       inner.closePath();
       shapeOuter.holes.push(inner);
 
-      const frame = new THREE.Mesh(new THREE.ShapeGeometry(shapeOuter), frameMat.clone());
+      const frame = new THREE.Mesh(new THREE.ShapeGeometry(shapeOuter), frameMat);
       const p = cellPosition(reel, row);
       frame.position.set(p.x, p.y, 0.46);
       frame.visible = false;
@@ -325,7 +342,7 @@ export function buildCabinet({ drumRadius }) {
   }
 
   return {
-    group, buttons, interactive, neonParts, bulbs, frames,
+    group, buttons, interactive, neonParts, bulbs, bulbMaterials, frames, frameMaterial: frameMat,
     marqueeY, bezelZ, outerW, outerH, deck,
   };
 }
