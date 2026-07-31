@@ -229,6 +229,8 @@ window.oglSpike = {
   renderer, scene, camera, bloom, state, cells,
   visibleCells: () => cells.filter((c) => c.visible).length,
   setSpinning: (v) => { spinning = v; },
+  /** Park the drum so strip index `i` sits in the centre row. */
+  setIndex: (i) => { spinning = false; spinVelocity = 0; angle = i * STEP; },
   tick(seconds = 1, step = 1 / 60) {
     for (let t = 0; t < seconds; t += step) frame(performance.now() + t * 1000);
   },

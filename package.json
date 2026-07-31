@@ -6,7 +6,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "simulate": "node scripts/simulate.js",
-    "analyze": "vite build --sourcemap && node scripts/analyze-bundle.js"
+    "analyze": "vite build --sourcemap && node scripts/analyze-bundle.js",
+    "check:geometry": "node scripts/check-geometry.js"
   },
   "keywords": [],
   "author": "",

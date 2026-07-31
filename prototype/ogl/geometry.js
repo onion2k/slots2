@@ -243,7 +243,8 @@ export function lathe(profile, segments = 24) {
   for (let s = 0; s < segments; s++) {
     for (let r = 0; r < rows - 1; r++) {
       const a = s * rows + r, b = a + rows, c = a + 1, d = b + 1;
-      indices.push(a, b, c, c, b, d);
+      // Wound so the faces point outward, matching the normal attribute.
+      indices.push(a, c, b, c, d, b);
     }
   }
   return build(positions, normals, indices);
@@ -330,7 +331,7 @@ export function cylinder(radiusTop = 1, radiusBottom = 1, height = 1, segments =
   }
   for (let s = 0; s < segments; s++) {
     const a = s * 2, b = a + 1, c = a + 2, d = a + 3;
-    indices.push(a, b, c, c, b, d);
+    indices.push(a, c, b, c, d, b);
   }
 
   if (capped) {
@@ -346,8 +347,8 @@ export function cylinder(radiusTop = 1, radiusBottom = 1, height = 1, segments =
         normals.push(0, ny, 0);
       }
       for (let s = 0; s < segments; s++) {
-        if (ny > 0) indices.push(centre, start + s, start + s + 1);
-        else indices.push(centre, start + s + 1, start + s);
+        if (ny > 0) indices.push(centre, start + s + 1, start + s);
+        else indices.push(centre, start + s, start + s + 1);
       }
     }
   }
@@ -421,4 +422,56 @@ export function roundedRectOutline(w, h, r, segments = 3) {
     }
   }
   return pts;
+}
+
+/**
+ * Check that triangle winding agrees with the normal attribute.
+ *
+ * GL decides facing from screen-space winding, not from the normal you supply,
+ * so a geometry can carry perfectly correct normals and still be culled away
+ * entirely - which is exactly what happened to the extruded walls, the lathe and
+ * the cylinder here. Nothing throws and a normals debug view looks right, so it
+ * is worth asserting explicitly.
+ *
+ * Returns the fraction of triangles whose winding disagrees with their normals.
+ */
+export function windingErrorRate({ position, normal, index }) {
+  const pos = position.data, nrm = normal.data, idx = index.data;
+  let bad = 0, total = 0;
+  for (let t = 0; t < idx.length; t += 3) {
+    const [i0, i1, i2] = [idx[t] * 3, idx[t + 1] * 3, idx[t + 2] * 3];
+    const ux = pos[i1] - pos[i0], uy = pos[i1 + 1] - pos[i0 + 1], uz = pos[i1 + 2] - pos[i0 + 2];
+    const vx = pos[i2] - pos[i0], vy = pos[i2 + 1] - pos[i0 + 1], vz = pos[i2 + 2] - pos[i0 + 2];
+    const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx;
+    if (Math.hypot(fx, fy, fz) < 1e-12) continue;
+    const ax = (nrm[i0] + nrm[i1] + nrm[i2]) / 3;
+    const ay = (nrm[i0 + 1] + nrm[i1 + 1] + nrm[i2 + 1]) / 3;
+    const az = (nrm[i0 + 2] + nrm[i1 + 2] + nrm[i2 + 2]) / 3;
+    total++;
+    if (fx * ax + fy * ay + fz * az < 0) bad++;
+  }
+  return total ? bad / total : 0;
+}
+
+/**
+ * Absolute orientation check for a closed mesh.
+ *
+ * windingErrorRate only proves winding and normals agree with each other - a
+ * generator that has both inverted passes it. The signed volume of a closed mesh
+ * is positive only when its triangles are wound counter-clockwise as seen from
+ * outside, which pins the orientation down absolutely.
+ *
+ * Returns the signed volume; negative means the whole surface is inside out.
+ */
+export function signedVolume({ position, index }) {
+  const pos = position.data, idx = index.data;
+  let total = 0;
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
+    const ax = pos[a], ay = pos[a + 1], az = pos[a + 2];
+    const bx = pos[b], by = pos[b + 1], bz = pos[b + 2];
+    const cx = pos[c], cy = pos[c + 1], cz = pos[c + 2];
+    total += ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
+  }
+  return total / 6;
 }
