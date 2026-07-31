@@ -3,6 +3,11 @@
  * built to be compared byte-for-byte and pixel-for-pixel against the three.js
  * build. World coordinates, light rig, materials and drum construction all match
  * src/render/ so the comparison is fair.
+ *
+ * Watch the console when working on this. OGL warns rather than throws when it
+ * cannot resolve a uniform, and the three bugs found building it were all silent:
+ * a canvas stuck at 300x150, a background double-encoded to sRGB, and array
+ * uniforms supplied as Float32Arrays, which OGL skips entirely.
  */
 
 import { Renderer, Camera, Transform, Mesh, Geometry, Program, Mat4, Vec3 } from 'ogl';
@@ -61,8 +66,7 @@ lightUniforms.uFogColor.value = srgbToLinear(0x05050a);
 
 for (let i = 0; i < MAX_POINT_LIGHTS; i++) {
   const l = POINT_LIGHTS[i];
-  const c = srgbToLinear(l.color).map((v) => v * l.intensity);
-  lightUniforms.uPointColor.value.set(c, i * 3);
+  lightUniforms.uPointColor.value[i] = srgbToLinear(l.color).map((v) => v * l.intensity);
   lightUniforms.uPointDistance.value[i] = l.distance;
   lightUniforms.uPointDecay.value[i] = l.decay;
 }
@@ -72,7 +76,7 @@ const tmp = new Vec3();
 function updateLightPositions() {
   for (let i = 0; i < MAX_POINT_LIGHTS; i++) {
     tmp.set(...POINT_LIGHTS[i].position).applyMatrix4(camera.viewMatrix);
-    lightUniforms.uPointPos.value.set([tmp.x, tmp.y, tmp.z], i * 3);
+    lightUniforms.uPointPos.value[i] = [tmp.x, tmp.y, tmp.z];
   }
   tmp.set(...SPOT.position).applyMatrix4(camera.viewMatrix);
   lightUniforms.uSpotPos.value = [tmp.x, tmp.y, tmp.z];

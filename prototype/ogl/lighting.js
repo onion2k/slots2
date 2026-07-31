@@ -66,6 +66,7 @@ export const standardFragment = /* glsl */ `
   uniform float uSpotCosOuter;
   uniform float uSpotCosInner;
 
+  uniform float uDebug;
   uniform vec3 uFogColor;
   uniform float uFogNear;
   uniform float uFogFar;
@@ -150,6 +151,15 @@ export const standardFragment = /* glsl */ `
                diffuseColor, specularF0, roughness, diffuse, specular);
     }
 
+    if (uDebug > 0.5 && uDebug < 1.5) { gl_FragColor = vec4(n * 0.5 + 0.5, 1.0); return; }
+    if (uDebug > 1.5 && uDebug < 2.5) { gl_FragColor = vec4(diffuse, 1.0); return; }
+    if (uDebug > 3.5) { gl_FragColor = vec4(uPointColor[2] * 0.2, 1.0); return; }
+    if (uDebug > 2.5) {
+      vec3 toL = uPointPos[2] - vViewPos;
+      float nl = clamp(dot(n, normalize(toL)), 0.0, 1.0);
+      gl_FragColor = vec4(vec3(nl), 1.0); return;
+    }
+
     vec3 color = diffuse + specular
                + uAmbient * RECIPROCAL_PI * diffuseColor
                + uEmissive * uEmissiveIntensity;
@@ -167,10 +177,14 @@ export const standardFragment = /* glsl */ `
 export function createLightUniforms() {
   return {
     uAmbient: { value: [0.13, 0.14, 0.21] },
-    uPointColor: { value: new Float32Array(MAX_POINT_LIGHTS * 3) },
-    uPointPos: { value: new Float32Array(MAX_POINT_LIGHTS * 3) },
-    uPointDistance: { value: new Float32Array(MAX_POINT_LIGHTS) },
-    uPointDecay: { value: new Float32Array(MAX_POINT_LIGHTS) },
+    // Plain Arrays, NOT Float32Arrays. OGL resolves array uniforms with
+    // `Array.isArray(uniform.value)`, which a typed array fails, so a typed
+    // array is silently never uploaded - it warns and moves on, and every light
+    // reads as black in the shader.
+    uPointColor: { value: Array.from({ length: MAX_POINT_LIGHTS }, () => [0, 0, 0]) },
+    uPointPos: { value: Array.from({ length: MAX_POINT_LIGHTS }, () => [0, 0, 0]) },
+    uPointDistance: { value: Array.from({ length: MAX_POINT_LIGHTS }, () => 0) },
+    uPointDecay: { value: Array.from({ length: MAX_POINT_LIGHTS }, () => 0) },
     uSpotColor: { value: [0, 0, 0] },
     uSpotPos: { value: [0, 0, 0] },
     uSpotDir: { value: [0, -1, 0] },
@@ -178,6 +192,7 @@ export function createLightUniforms() {
     uSpotDecay: { value: 1.5 },
     uSpotCosOuter: { value: Math.cos(0.7) },
     uSpotCosInner: { value: Math.cos(0.7 * 0.4) },
+    uDebug: { value: 0 },
     uFogColor: { value: [0.02, 0.02, 0.04] },
     uFogNear: { value: 18 },
     uFogFar: { value: 34 },
