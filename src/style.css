@@ -37,10 +37,15 @@ html, body {
   inset: 0;
   pointer-events: none;
   display: grid;
-  /* Spacer on top keeps the marquee clear; controls sit along the bottom. */
-  grid-template-rows: 1fr auto;
-  grid-template-columns: 1fr;
-  padding: 16px;
+  /* Named areas rather than absolute positioning, so every region reflows
+     instead of overlapping when the viewport gets small. */
+  grid-template-columns: auto 1fr auto;
+  grid-template-rows: auto 1fr auto;
+  grid-template-areas:
+    "features .        rng"
+    ".        .        ."
+    "controls controls controls";
+  padding: 14px;
   gap: 10px;
 }
 
@@ -54,15 +59,17 @@ html, body {
 
 .hud-meters {
   display: flex;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .meter {
   background: var(--panel);
   border: 1px solid var(--panel-line);
   border-radius: 10px;
-  padding: 7px 16px;
-  min-width: 130px;
+  padding: 7px 14px;
+  min-width: 0;
+  flex: 1 1 auto;
   text-align: center;
   backdrop-filter: blur(8px);
 }
@@ -96,16 +103,15 @@ html, body {
 /* ---------- side panels ---------- */
 
 .panel {
-  position: absolute;
-  top: 16px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
   pointer-events: none;
 }
 
-.panel-left { left: 16px; }
-.panel-right { right: 16px; pointer-events: auto; }
+.panel-left { grid-area: features; }
+.panel-right { grid-area: rng; justify-self: end; }
 
 .feature {
   background: var(--panel);
@@ -158,6 +164,7 @@ html, body {
   border-radius: 10px;
   padding: 10px 14px;
   width: 210px;
+  max-width: 42vw;
   backdrop-filter: blur(8px);
 }
 
@@ -229,17 +236,19 @@ html, body {
 /* ---------- bottom controls ---------- */
 
 .hud-bottom {
+  grid-area: controls;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 14px;
-  align-self: end;
+  gap: 12px;
+  min-width: 0;
 }
 
 .cluster {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 
 .cluster-right { align-items: flex-end; }
@@ -247,7 +256,39 @@ html, body {
 .cluster-row {
   display: flex;
   align-items: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
+}
+
+/* ---------- reel picker (nudge / hold) ---------- */
+
+.reel-picks {
+  display: flex;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.reel-picks[hidden] { display: none; }
+
+.reel-picks button {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: 15px;
+  border-radius: 8px;
+}
+
+.reel-picks button.on {
+  border-color: var(--magenta);
+  box-shadow: 0 0 14px rgba(255, 43, 214, 0.55);
+  color: #fff;
+}
+
+.reel-picks button.nudge {
+  border-color: var(--gold);
+  box-shadow: 0 0 14px rgba(255, 196, 0, 0.5);
 }
 
 .control {
@@ -424,11 +465,107 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   box-shadow: 0 0 30px rgba(255, 43, 214, 0.6);
 }
 
-@media (max-width: 900px) {
-  .panel-left, .panel-right { position: static; }
-  .hud { padding: 10px; }
+/* ---------- responsive ---------- */
+
+/* Below this the two bottom clusters no longer leave a usable gap over the
+   cabinet's 3D button deck, so they merge into one centred bar instead. */
+@media (max-width: 1100px) {
+  .hud { padding: 10px; gap: 8px; }
+  .hud-bottom {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+  .cluster { flex: 0 1 auto; align-items: center; }
+  .cluster-right { align-items: center; }
+  .cluster-row { justify-content: center; }
+  .hud-meters { justify-content: center; }
   .rng-box { width: 180px; }
-  .btn-spin { width: 118px; height: 66px; }
-  .btn-spin-label { font-size: 20px; }
-  .wide { width: 100px; }
+  .btn-spin { width: 132px; height: 68px; }
+  .btn-spin-label { font-size: 22px; }
+  /* Wide enough that "+100 credits" stays on one line. */
+  .wide { width: 116px; font-size: 12px; letter-spacing: 0.06em; }
+}
+
+@media (max-width: 720px) {
+  .meter { padding: 5px 10px; }
+  .meter-value { font-size: 17px; }
+  .control { padding: 6px 9px; }
+  .stepper-value { font-size: 17px; min-width: 44px; }
+  .stepper button { width: 26px; }
+  .feature { min-width: 0; padding: 6px 10px; }
+  .feature-value { font-size: 20px; }
+  .feature-note { font-size: 10px; max-width: 150px; }
+  .rng-box { width: 150px; padding: 8px 10px; }
+  .rng-value { font-size: 15px; margin-bottom: 6px; }
+  .rng-actions { flex-direction: column; }
+  /* Forcing a specific game number is a power-user affordance; the Replay
+     button still demonstrates determinism when there is no room for it. */
+  .rng-force { display: none; }
+  .rng-history button:nth-child(n + 5) { display: none; }
+}
+
+/* Phones: everything stacks full width and the spin button spans the bar. The
+   HUD has to stay compact here - every pixel it takes is one the cabinet loses,
+   and on a small portrait screen there is not much to go round. */
+@media (max-width: 520px) {
+  .hud { padding: 6px; gap: 5px; }
+  .hud-bottom { gap: 5px; }
+  .cluster { width: 100%; gap: 5px; }
+  .cluster-row { width: 100%; gap: 5px; }
+  .hud-meters { width: 100%; gap: 5px; }
+  .meter { flex: 1 1 0; padding: 3px 5px; }
+  .meter-label { font-size: 8px; letter-spacing: 0.06em; }
+  .meter-value { font-size: 14px; }
+  .control { flex: 1 1 0; padding: 4px 6px; }
+  .control-label { font-size: 8px; letter-spacing: 0.06em; }
+  .stepper { margin-top: 0; gap: 4px; }
+  .stepper-value { font-size: 15px; min-width: 34px; }
+  .stepper button { width: 26px; padding: 2px 0; }
+  .btn-spin { width: 100%; height: 46px; flex-direction: row; gap: 8px; align-items: baseline; justify-content: center; }
+  .btn-spin-label { font-size: 18px; }
+  .btn-spin-sub { font-size: 11px; }
+  /* One row of four rather than two stacked pairs. */
+  .control-stack { flex: 1 1 0; flex-direction: row; gap: 5px; }
+  .wide { width: auto; flex: 1 1 0; min-width: 0; padding: 5px 2px; font-size: 9px; letter-spacing: 0; }
+  /* The game-number panel collapses to a single compact strip. */
+  .rng-box { width: auto; max-width: none; padding: 5px 8px; }
+  .rng-label { font-size: 8px; }
+  .rng-value { font-size: 13px; margin: 0 0 4px; }
+  .rng-actions { flex-direction: row; margin-bottom: 0; gap: 4px; }
+  .mini { font-size: 9px; padding: 3px 5px; }
+  .rng-history { display: none; }
+  .feature-note { display: none; }
+  .feature { padding: 4px 8px; }
+  .feature-value { font-size: 17px; }
+  .reel-picks { width: 100%; gap: 4px; }
+  .reel-picks button { width: 100%; height: 34px; font-size: 13px; }
+}
+
+/* Landscape phones: vertical space is the constraint, not horizontal, so the
+   control bar flattens to a single row to give the cabinet the height back. */
+@media (max-height: 520px) {
+  .hud { padding: 6px; gap: 4px; }
+  .hud-bottom { flex-wrap: wrap; gap: 6px; align-items: flex-end; }
+  .cluster { flex-direction: row; align-items: flex-end; flex-wrap: wrap; width: auto; gap: 6px; }
+  .cluster-right { align-items: flex-end; }
+  .control-stack { flex-direction: row; }
+  .hud-meters { width: auto; }
+  .meter { padding: 3px 8px; }
+  .meter-label, .control-label { font-size: 9px; letter-spacing: 0.08em; }
+  .meter-value { font-size: 15px; }
+  .control { padding: 4px 8px; }
+  .stepper { margin-top: 1px; }
+  .stepper-value { font-size: 15px; min-width: 38px; }
+  .stepper button { width: 24px; padding: 2px 0; font-size: 14px; }
+  .btn-spin { width: 112px; height: 44px; flex-direction: row; gap: 8px; align-items: baseline; justify-content: center; }
+  .btn-spin-label { font-size: 17px; }
+  .btn-spin-sub { font-size: 11px; }
+  .wide { width: 88px; padding: 4px 6px; font-size: 10px; letter-spacing: 0.04em; }
+  .feature-note, .rng-force, .rng-history { display: none; }
+  .feature { padding: 4px 8px; }
+  .rng-box { width: auto; padding: 6px 10px; }
+  .rng-value { font-size: 14px; margin: 0 0 5px; }
+  .rng-actions { flex-direction: row; margin-bottom: 0; }
+  .reel-picks button { width: 34px; height: 34px; font-size: 13px; }
 }

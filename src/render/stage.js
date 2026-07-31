@@ -15,6 +15,14 @@ import { buildCabinet, cellPosition } from './cabinet.js';
 import { DotMatrix } from './dotmatrix.js';
 import { REEL_COUNT, ROW_COUNT } from '../game/symbols.js';
 
+// Framing extents in world units. CORE excludes the side wings, which are
+// decorative and may run off the edge on narrow viewports.
+const CABINET_WIDTH = 9.8;
+const CABINET_CORE_WIDTH = 8.5;
+const CABINET_HEIGHT = 9.6;
+const CABINET_CENTRE_Y = 0.2;
+const FIT_MARGIN = 1.06;
+
 export class Stage {
   constructor(canvas) {
     this.canvas = canvas;
@@ -29,11 +37,12 @@ export class Stage {
     this.scene.fog = new THREE.Fog(0x05050a, 18, 34);
 
     this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
-    // Framed so the marquee and the button deck both stay on screen.
-    this.cameraBaseY = 0.2;
-    this.cameraBaseZ = 13.2;
-    this.camera.position.set(0, this.cameraBaseY, this.cameraBaseZ);
-    this.cameraTarget = new THREE.Vector3(0, 0.2, 0);
+    // Distance and vertical offset are solved in resize() from the viewport.
+    this.cameraBaseY = CABINET_CENTRE_Y;
+    this._bottomInset = 0;
+    this._topInset = 0;
+    this.camera.position.set(0, this.cameraBaseY, 13.2);
+    this.cameraTarget = new THREE.Vector3(0, CABINET_CENTRE_Y, 0);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -51,6 +60,8 @@ export class Stage {
 
     this.time = 0;
     this.shake = 0;
+    this._lastBulbStep = -1;
+    this._highlightPhase = 0;
     this.neonPulse = 0;
     this.bulbPhase = 0;
     this.highlighted = [];
@@ -192,21 +203,19 @@ export class Stage {
   /** Show glowing frames around the given {reel,row} cells. */
   highlightCells(cells, color = 0xffd54f) {
     this.clearHighlights();
+    this.cabinet.frameMaterial.emissive.set(color);
+    this._highlightPhase = 0;
     for (const { reel, row } of cells) {
       const frame = this.cabinet.frames[reel]?.[row];
       if (!frame) continue;
       frame.visible = true;
-      frame.material.emissive.set(color);
-      frame.userData.phase = 0;
       this.highlighted.push({ frame, reel, row });
     }
   }
 
   clearHighlights() {
-    for (const { frame } of this.highlighted) {
-      frame.visible = false;
-      frame.material.opacity = 0;
-    }
+    for (const { frame } of this.highlighted) frame.visible = false;
+    this.cabinet.frameMaterial.opacity = 0;
     this.highlighted.length = 0;
     for (const reel of this.reels) {
       for (let row = 0; row < ROW_COUNT; row++) {
@@ -224,6 +233,14 @@ export class Stage {
     this.neonPulse = Math.max(this.neonPulse, amount);
   }
 
+  /** Pixels of the viewport covered by HUD furniture at each edge. */
+  setInsets(top, bottom) {
+    if (top === this._topInset && bottom === this._bottomInset) return;
+    this._topInset = top;
+    this._bottomInset = bottom;
+    this.resize();
+  }
+
   resize() {
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
@@ -232,9 +249,38 @@ export class Stage {
     this.bloom.setSize(w, h);
     this.camera.aspect = w / h;
 
-    // Keep the whole cabinet in frame on narrow viewports.
-    const fit = Math.max(1, 1.62 / this.camera.aspect);
-    this.camera.position.z = this.cameraBaseZ * (0.72 + 0.28 * fit);
+    // Solve for the distance that actually fits the cabinet on both axes. The
+    // previous version scaled a fixed distance by aspect, which cropped the
+    // sides on portrait viewports while leaving vertical space unused.
+    // On narrow screens only the core is fitted - the decorative side wings are
+    // allowed to run off the edge rather than shrinking the whole machine.
+    const vFov = THREE.MathUtils.degToRad(this.camera.fov);
+    const tanV = Math.tan(vFov / 2);
+    const width = this.camera.aspect < 1.1 ? CABINET_CORE_WIDTH : CABINET_WIDTH;
+    const tanH = tanV * this.camera.aspect;
+
+    // The cabinet has to fit the band the HUD leaves free, not the whole
+    // viewport - otherwise the shift that clears the controls pushes the marquee
+    // off the top edge. The top panels only overlap the machine once it spans
+    // the full width, which is the portrait case; on wide viewports they sit
+    // clear in the corners and are ignored.
+    const topInset = this.camera.aspect < 1.1 ? this._topInset : 0;
+    // Floored so a HUD-heavy small screen cannot zoom the camera out
+    // indefinitely; past this point the machine keeps its size and the HUD is
+    // allowed to sit slightly over the cabinet's edges instead.
+    const free = Math.min(1, Math.max(0.5, (h - topInset - this._bottomInset) / Math.max(h, 1)));
+    const distance = Math.max(
+      (CABINET_HEIGHT / free / 2) / tanV,
+      (width / 2) / tanH,
+    );
+    this.camera.position.z = distance * FIT_MARGIN;
+
+    // Then centre the machine within that band.
+    const visibleH = 2 * this.camera.position.z * tanV;
+    const shift = visibleH * ((this._bottomInset - topInset) / Math.max(h, 1)) * 0.5;
+    this.cameraBaseY = CABINET_CENTRE_Y - shift;
+    this.cameraTarget.y = this.cameraBaseY;
+
     this.camera.updateProjectionMatrix();
     this.matrix.resize(this.renderer, this.camera);
   }
@@ -266,12 +312,18 @@ export class Stage {
       mat.emissiveIntensity = mat.userData.baseEmissive * breathe;
     }
 
-    // Marquee bulb chase.
+    // Marquee bulb chase. The pattern only changes on whole-step boundaries, so
+    // reassigning 26 materials every frame is wasted work - skip unless the
+    // chase has actually advanced.
     this.bulbPhase += dt * (3 + this.neonPulse * 12);
-    const bulbs = this.cabinet.bulbs;
-    for (let i = 0; i < bulbs.length; i++) {
-      const on = (Math.floor(this.bulbPhase) + i) % 3 === 0;
-      bulbs[i].material.emissiveIntensity = on ? 1.7 : 0.15;
+    const bulbStep = Math.floor(this.bulbPhase);
+    if (bulbStep !== this._lastBulbStep) {
+      this._lastBulbStep = bulbStep;
+      const bulbs = this.cabinet.bulbs;
+      const { lit, dim } = this.cabinet.bulbMaterials;
+      for (let i = 0; i < bulbs.length; i++) {
+        bulbs[i].material = (bulbStep + i) % 3 === 0 ? lit : dim;
+      }
     }
 
     // Buttons: press travel and lamp state.
@@ -288,16 +340,21 @@ export class Stage {
       cap.material.opacity += (targetOpacity - cap.material.opacity) * Math.min(1, dt * 8);
     }
 
-    // Win frames pulse, and the symbol inside them swells.
-    for (const h of this.highlighted) {
-      h.frame.userData.phase += dt;
-      const p = 0.55 + Math.abs(Math.sin(h.frame.userData.phase * 4.2)) * 0.45;
-      h.frame.material.opacity = 0.35 + p * 0.5;
+    // Win frames pulse, and the symbol inside them swells. All lit frames share
+    // one material, so the pulse is a single uniform update per frame.
+    if (this.highlighted.length) {
+      this._highlightPhase += dt;
+      const p = 0.55 + Math.abs(Math.sin(this._highlightPhase * 4.2)) * 0.45;
+      const mat = this.cabinet.frameMaterial;
+      mat.opacity = 0.35 + p * 0.5;
       // Kept just above the bloom threshold: any higher and the glow swallows
       // the symbol sitting inside the frame.
-      h.frame.material.emissiveIntensity = 0.6 + p * 0.85;
-      const mesh = this.reels[h.reel].meshAtRow(h.row);
-      if (mesh) mesh.scale.setScalar(1 + p * 0.1);
+      mat.emissiveIntensity = 0.6 + p * 0.85;
+      const scale = 1 + p * 0.1;
+      for (const h of this.highlighted) {
+        const mesh = this.reels[h.reel].meshAtRow(h.row);
+        if (mesh) mesh.scale.setScalar(scale);
+      }
     }
 
     this.composer.render();

@@ -196,21 +196,25 @@ function buildSeven(def) {
 
 function buildDiamond(def) {
   const g = new THREE.Group();
+  // Deliberately NOT a transmissive material. `transmission` makes three.js
+  // render the entire opaque scene a second time into a transmission target
+  // every frame - it doubled the whole frame's draw calls for one small symbol.
+  // Clearcoat over a translucent standard material reads the same at this size.
   const mat = new THREE.MeshPhysicalMaterial({
     color: def.color,
     emissive: def.glow,
-    emissiveIntensity: 0.5,
+    emissiveIntensity: 0.75,
     metalness: 0.1,
-    roughness: 0.02,
-    transmission: 0.55,
-    thickness: 0.5,
-    ior: 2.2,
+    roughness: 0.06,
     clearcoat: 1,
+    clearcoatRoughness: 0.04,
+    transparent: true,
+    opacity: 0.82,
   });
   const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 0), mat);
   gem.scale.set(1, 1.15, 0.8);
   const halo = new THREE.Mesh(
-    new THREE.TorusGeometry(0.42, 0.02, 8, 40),
+    new THREE.TorusGeometry(0.42, 0.02, 6, 28),
     new THREE.MeshStandardMaterial({ color: 0xbdf3ff, emissive: 0x40e0ff, emissiveIntensity: 1.1, metalness: 0.2, roughness: 0.4 }),
   );
   halo.rotation.x = Math.PI / 2;

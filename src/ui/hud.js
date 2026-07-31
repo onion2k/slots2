@@ -17,6 +17,8 @@ export class Hud {
       bet: $('m-bet'),
       win: $('m-win'),
       winBox: document.querySelector('.meter-win'),
+      spinLabel: $('btn-spin').querySelector('.btn-spin-label'),
+      betButtons: [...document.querySelectorAll('[data-act]')],
       stake: $('m-stake'),
       lines: $('m-lines'),
       seed: $('m-seed'),
@@ -33,6 +35,10 @@ export class Hud {
       hold: $('f-hold'),
       paytable: $('paytable'),
       payGrid: $('pay-grid'),
+      reelPicks: $('reel-picks'),
+      reelButtons: [...$('reel-picks').querySelectorAll('[data-reel]')],
+      bottom: document.querySelector('.hud-bottom'),
+      rngBox: document.querySelector('.rng-box'),
     };
 
     this._wire();
@@ -54,7 +60,7 @@ export class Hud {
       if (e.target === this.el.paytable) this.el.paytable.hidden = true;
     });
 
-    document.querySelectorAll('[data-act]').forEach((btn) => {
+    this.el.betButtons.forEach((btn) => {
       btn.addEventListener('click', () => {
         const act = btn.dataset.act;
         if (act === 'stake-up') this.h.onStakeStep(1);
@@ -62,6 +68,10 @@ export class Hud {
         if (act === 'lines-up') this.h.onLinesStep(1);
         if (act === 'lines-down') this.h.onLinesStep(-1);
       });
+    });
+
+    this.el.reelButtons.forEach((btn) => {
+      btn.addEventListener('click', () => this.h.onReelKey(Number(btn.dataset.reel)));
     });
 
     this.el.seedInput.addEventListener('change', () => {
@@ -123,10 +133,12 @@ export class Hud {
     this.el.spin.disabled = !ui.spinEnabled;
     this.el.spin.classList.toggle('nudging', ui.mode === 'nudge');
     this.el.spin.classList.toggle('stopping', ui.mode === 'spinning');
-    this.el.spin.querySelector('.btn-spin-label').textContent = ui.spinLabel ?? 'Spin';
+    this.el.spinLabel.textContent = ui.spinLabel ?? 'Spin';
 
     const betLocked = ui.mode !== 'idle' || machine.inFreeSpins;
-    document.querySelectorAll('[data-act]').forEach((b) => { b.disabled = betLocked; });
+    // Cached at construction: sync runs on a timer, and re-querying the DOM
+    // for the same four buttons every time is pure waste.
+    for (const b of this.el.betButtons) b.disabled = betLocked;
 
     this.el.free.hidden = machine.freeSpinsLeft <= 0;
     this.el.freeValue.textContent = String(machine.freeSpinsLeft);
@@ -134,8 +146,28 @@ export class Hud {
     this.el.nudgeValue.textContent = String(machine.nudgesLeft);
     this.el.hold.hidden = !machine.holdsAvailable;
 
+    this.el.reelPicks.hidden = !ui.reelPickActive;
+    if (ui.reelPickActive) {
+      for (let i = 0; i < this.el.reelButtons.length; i++) {
+        const btn = this.el.reelButtons[i];
+        btn.classList.toggle('on', !!machine.heldReels[i]);
+        btn.classList.toggle('nudge', ui.mode === 'nudge');
+      }
+    }
+
     this.el.auto.classList.toggle('on', !!ui.autoplay);
     this.el.auto.textContent = ui.autoplay ? `Auto ${ui.autoLeft}` : 'Auto ×10';
+  }
+
+  /** Viewport space the HUD occupies at each edge, for framing the 3D view. */
+  insets() {
+    const bar = this.el.bottom.getBoundingClientRect();
+    let top = 0;
+    for (const el of [this.el.reelPicks.parentElement, this.el.rngBox]) {
+      const r = el.getBoundingClientRect();
+      if (r.height > 0) top = Math.max(top, r.bottom);
+    }
+    return { top: top + 12, bottom: bar.height + 20 };
   }
 
   setSeed(gameNumber) {
