@@ -260,11 +260,11 @@ export function buildCabinet({ drumRadius }) {
   // --- button deck --------------------------------------------------------
   const deck = new THREE.Group();
   const deckY = -outerH / 2 - 0.92;
-  const deckPlate = new THREE.Mesh(roundedBox(outerW + 0.5, 1.85, 0.5, 0.12), darkMetal());
+  const deckPlate = new THREE.Mesh(roundedBox(outerW + 0.5, 1.45, 0.5, 0.12), darkMetal());
   deck.add(deckPlate);
 
   const deckEdge = new THREE.Mesh(roundedBox(outerW + 0.6, 0.12, 0.6, 0.05), chrome());
-  deckEdge.position.set(0, 0.95, 0.05);
+  deckEdge.position.set(0, 0.75, 0.05);
   deck.add(deckEdge);
 
   const buttons = [];
@@ -278,7 +278,19 @@ export function buildCabinet({ drumRadius }) {
     }));
     cap.rotation.x = Math.PI / 2;
     cap.position.z = 0.08;
-    holder.add(rim, cap);
+
+    // Invisible hit disc: these buttons are the only way to nudge or hold, and
+    // on a small phone the visible cap is barely 24px across. Sized just inside
+    // the button pitch so neighbouring discs never overlap and steal the pick.
+    const hit = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 1.45, radius * 1.45, 0.3, 12),
+      new THREE.MeshBasicMaterial(),
+    );
+    hit.rotation.x = Math.PI / 2;
+    hit.position.z = 0.08;
+    hit.visible = false;
+
+    holder.add(rim, cap, hit);
     holder.position.set(x, y, 0.3);
     holder.userData = { name, cap, baseZ: 0.3, label, enabled: true, litColor: new THREE.Color(colorHex) };
     deck.add(holder);
@@ -287,12 +299,13 @@ export function buildCabinet({ drumRadius }) {
     return holder;
   };
 
+  // Nudge and hold are the only things the deck does; spinning and skipping are
+  // handled by the DOM controls. With the deck to themselves the reel buttons
+  // sit centred and are large enough to be a comfortable touch target.
   for (let i = 0; i < REEL_COUNT; i++) {
     const x = (i - (REEL_COUNT - 1) / 2) * REEL_WIDTH;
-    makeButton(`reel-${i}`, x, 0.22, 0.3, 0x1f6feb, `REEL ${i + 1}`);
+    makeButton(`reel-${i}`, x, -0.05, 0.38, 0x1f6feb, `REEL ${i + 1}`);
   }
-  makeButton('spin', outerW / 2 - 0.45, -0.5, 0.52, 0x00c853, 'SPIN');
-  makeButton('collect', -outerW / 2 + 0.45, -0.5, 0.34, 0xff9100, 'COLLECT');
 
   deck.position.set(0, deckY, bezelZ + 0.5);
   deck.rotation.x = -0.42;
