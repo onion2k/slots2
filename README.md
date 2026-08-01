@@ -37,6 +37,15 @@ to right on adjacent reels, on played lines only.
   8 / 12 / 20 free spins.
 - **Free spins** multiply every line win by ×3 and can retrigger. They play
   themselves and report the total won at the end.
+- **Bonus** pays nothing on a line. Three anywhere opens the bonus round, about
+  1 spin in 140. The second one to land drops the remaining reels into slow
+  motion under a camera push-in; if the third never arrives, the machine says so.
+  The round is one of three, drawn from the game number:
+  - **Free spins** — 3 or 4, played out at the usual triple multiplier.
+  - **Winner spinner** — prizes cycle and tighten; press **Collect** to take the
+    one showing. The stop is genuinely yours, so the prize ladder is what bounds
+    the round rather than a predetermined result.
+  - **Big win** — the reels spin straight to five of a kind on the centre line.
 - **Nudges** are offered on some losing spins. Pick reels to step down one symbol
   at a time; the display shows what the board is worth as you go.
 - **Holds** are offered on some dead spins. Keep up to four reels for the next
@@ -75,14 +84,27 @@ their free spins and reports RTP, hit rate and feature frequency. Current model:
 
 | | |
 | --- | --- |
-| RTP | ~96.3% |
-| Hit rate | ~55% |
+| RTP | ~96.5% |
+| RTP ceiling | ~97.9% |
+| Hit rate | ~50% |
 | Free spins | ~1 in 140 spins |
+| Bonus round | ~1 in 140 spins |
 | Nudge offers | ~10% of spins |
 | Hold offers | ~9% of spins |
 
 RTP excludes the value of nudges and holds, which depend on how well the player
-uses them.
+uses them. The ceiling is the same run with the winner spinner stopped on its top
+prize every single time: the player controls that stop, so the machine has to
+stay under 100% against someone who never misses.
+
+The bonus round is budgeted rather than tuned by feel. Putting a symbol that pays
+nothing on all five strips costs the base game about six points of RTP, so the
+round has to hand back roughly what the strips took — around eight times the
+total stake per bonus, spread across three kinds. `BONUS_KINDS` in
+[`symbols.js`](src/game/symbols.js) weights them: the spinner is cheapest per
+round and leads, the big win is the most expensive prize on the machine and is
+the rarest way in. Changing a prize table without re-running the simulation will
+put the machine over 100%; that is how the first cut of this feature came out.
 
 ## Layout
 

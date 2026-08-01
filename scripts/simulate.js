@@ -3,9 +3,11 @@
  * and feature frequency. Run with `npm run simulate -- 500000`.
  */
 
-import { resolveSpin, evaluateWindow, buildWindow, round2 } from '../src/game/engine.js';
+import {
+  resolveSpin, evaluateWindow, buildWindow, applyStops, stopsForFiveOfAKind, round2,
+} from '../src/game/engine.js';
 import { newGameNumber, Rng, formatGameNumber } from '../src/game/rng.js';
-import { SCATTER_FREE_SPINS, FREE_SPIN_MULTIPLIER } from '../src/game/symbols.js';
+import { SCATTER_FREE_SPINS, FREE_SPIN_MULTIPLIER, BONUS_TRIGGER } from '../src/game/symbols.js';
 
 const spins = Number(process.argv[2] ?? 200000);
 const stakePerLine = 1;
@@ -48,6 +50,10 @@ function simulate(count) {
   let featureTriggers = 0;
   let freeSpinsPlayed = 0;
   let biggest = 0;
+  let bonusRounds = 0;
+  const bonusKinds = { freeSpins: 0, spinner: 0, bigWin: 0 };
+  let bonusValue = 0;
+  let bonusValueTop = 0;
 
   for (let i = 0; i < count; i++) {
     const gameNumber = newGameNumber();
@@ -63,6 +69,30 @@ function simulate(count) {
     // a sane cap.
     let free = outcome.score.freeSpinsAwarded;
     if (free > 0) featureTriggers++;
+
+    // The bonus round. The spinner is valued at the average prize, since where
+    // the player stops it is theirs and not the game number's - `bonusValueTop`
+    // is the same run assuming they hit the top prize every single time, which
+    // is the ceiling this feature exposes the machine to.
+    if (outcome.bonus) {
+      bonusRounds++;
+      bonusKinds[outcome.bonus.kind]++;
+      if (outcome.bonus.kind === 'freeSpins') {
+        free += outcome.bonus.freeSpins;
+      } else if (outcome.bonus.kind === 'spinner') {
+        const prizes = outcome.bonus.prizes;
+        const mean = prizes.reduce((a, b) => a + b, 0) / prizes.length;
+        bonusValue += mean;
+        bonusValueTop += Math.max(...prizes);
+        roundWin += mean;
+      } else {
+        const stops = stopsForFiveOfAKind(outcome.bonus.symbol);
+        const win = applyStops(outcome, stops).score.total;
+        bonusValue += win;
+        bonusValueTop += win;
+        roundWin += win;
+      }
+    }
     const fsRng = new Rng(gameNumber).derive('freespins');
     let guard = 0;
     while (free > 0 && guard < 500) {
@@ -81,7 +111,10 @@ function simulate(count) {
     if (roundWin > biggest) biggest = roundWin;
   }
 
-  return { staked, won, hits, nudgeOffers, holdOffers, featureTriggers, freeSpinsPlayed, biggest };
+  return {
+    staked, won, hits, nudgeOffers, holdOffers, featureTriggers, freeSpinsPlayed, biggest,
+    bonusRounds, bonusKinds, bonusValue, bonusValueTop,
+  };
 }
 
 // ---- report ----------------------------------------------------------------
@@ -104,10 +137,16 @@ const r = simulate(spins);
 const pct = (n) => `${(n * 100).toFixed(2)}%`;
 
 console.log('RTP            :', pct(r.won / r.staked));
+// The spinner is stopped by the player, so the machine has to survive one who
+// never misses the top prize - that ceiling is the number that must stay < 100%.
+console.log('RTP ceiling    :', pct((r.won - r.bonusValue + r.bonusValueTop) / r.staked), '(perfect winner-spinner play)');
 console.log('hit rate       :', pct(r.hits / spins), '(base game line/scatter wins)');
 console.log('nudge offers   :', pct(r.nudgeOffers / spins));
 console.log('hold offers    :', pct(r.holdOffers / spins));
 console.log('free spins     :', `1 in ${Math.round(spins / Math.max(1, r.featureTriggers))} spins, ${r.freeSpinsPlayed.toLocaleString()} played`);
+console.log('bonus round    :', `1 in ${Math.round(spins / Math.max(1, r.bonusRounds))} spins, ${JSON.stringify(r.bonusKinds)}`);
+console.log('bonus RTP      :', pct(r.bonusValue / r.staked), `(spinner at the top prize every time: ${pct(r.bonusValueTop / r.staked)})`);
 console.log('biggest round  :', `${round2(r.biggest)} (${(r.biggest / totalStake).toFixed(1)}x stake)`);
 console.log('\nnote: RTP above excludes nudge and hold value, which the player controls.');
 console.log(`free spin multiplier x${FREE_SPIN_MULTIPLIER}, awards ${JSON.stringify(SCATTER_FREE_SPINS)}`);
+console.log(`bonus triggers on ${BONUS_TRIGGER}+ bonus symbols; the free-spin kind is counted in the free spins played above.`);

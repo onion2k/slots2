@@ -404,6 +404,19 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 .btn-collect-sub { font-family: var(--mono); font-size: 12px; opacity: 0.75; }
 .btn-collect:hover:not(:disabled) { box-shadow: 0 0 34px rgba(255, 196, 0, 0.7), inset 0 -6px 16px rgba(0, 0, 0, 0.35); }
 
+/* Stopping the winner spinner: the round is waiting on this press, so the
+   button pulses rather than sitting there looking like the cash-out it is the
+   rest of the time. */
+.btn-collect.armed {
+  animation: collect-armed 0.6s ease-in-out infinite;
+  border-color: rgba(255, 255, 255, 0.95);
+}
+
+@keyframes collect-armed {
+  0%, 100% { box-shadow: 0 0 20px rgba(255, 196, 0, 0.45), inset 0 -6px 16px rgba(0, 0, 0, 0.35); }
+  50% { box-shadow: 0 0 40px rgba(255, 236, 150, 0.95), inset 0 -6px 16px rgba(0, 0, 0, 0.35); }
+}
+
 .btn-spin {
   width: 150px;
   height: 78px;

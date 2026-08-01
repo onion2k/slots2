@@ -102,4 +102,13 @@ export class Audio {
   lose() {
     this._tone({ freq: 220, type: 'sine', duration: 0.2, gain: 0.12, sweep: 140 });
   }
+
+  /**
+   * The two-bonus tease: a long climbing tone under the slow-motion reels that
+   * never resolves, so the reel landing is what answers it.
+   */
+  anticipate(duration = 2.6) {
+    this._tone({ freq: 180, type: 'sawtooth', duration, gain: 0.12, sweep: 900 });
+    this._tone({ freq: 184, type: 'sine', duration, gain: 0.1, sweep: 912 });
+  }
 }

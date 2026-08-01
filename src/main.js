@@ -9,7 +9,7 @@ import './style.css';
 
 import { Stage } from './render/stage.js';
 import { PALETTE } from './render/ogl/dotmatrix.js';
-import { SlotMachine } from './game/engine.js';
+import { SlotMachine, stopsForFiveOfAKind } from './game/engine.js';
 import { newGameNumber, formatGameNumber } from './game/rng.js';
 import { SYMBOLS, SYM, STAKE_OPTIONS, LINE_OPTIONS, REEL_COUNT, ROW_COUNT } from './game/symbols.js';
 import { Hud } from './ui/hud.js';
@@ -22,7 +22,7 @@ const audio = new Audio();
 const machine = new SlotMachine({ credits: 0, stakePerLine: 0.2, lines: 20 });
 
 /** Presentation mode, distinct from the rules engine's own state. */
-let mode = 'idle'; // idle | spinning | nudge | paying | attract
+let mode = 'idle'; // idle | spinning | nudge | bonus | paying | attract
 let displayWin = 0;
 let forcedSeed = null;
 let autoLeft = 0;
@@ -30,6 +30,37 @@ let skipRequested = false;
 let nudgeEndsAt = 0;
 let nudgeSkipped = false;
 let attractPhase = 0;
+let spinnerIndex = 0;
+let spinnerStopped = false;
+/** True only while the winner spinner is cycling and waiting to be stopped. */
+let spinnerLive = false;
+
+// ---------------------------------------------------------------------------
+// bonus round tuning
+// ---------------------------------------------------------------------------
+
+/**
+ * How far the reels slow while the last of them decide the bonus, and how much
+ * longer they run for. Tuned against the clock: the tease lands at about four
+ * and a half seconds, which is a long beat without being a wait - it happens
+ * roughly one spin in fifteen, so it cannot outstay its welcome.
+ */
+const TEASE_TIME_SCALE = 0.42;
+const TEASE_EXTRA_SPIN = 0.9;
+/** Long enough to cover the whole tease, so the idle loop cannot cut in. */
+const TEASE_MESSAGE_HOLD = 6;
+const BONUS_TITLES = {
+  freeSpins: 'Free spins',
+  spinner: 'Winner spinner  -  stop it where you want it',
+  bigWin: 'Big win',
+};
+/** Unrelated speeds again, so the spinner's drums do not turn as one block. */
+const SPINNER_SPEEDS = [0.26, 0.34, 0.2, 0.3, 0.4];
+/** Seconds a prize is shown for, tightening each step down to the floor. */
+const SPINNER_STEP = 0.6;
+const SPINNER_STEP_MIN = 0.18;
+/** A player who never presses still gets paid, on whatever is showing. */
+const SPINNER_TIMEOUT = 12000;
 
 // ---------------------------------------------------------------------------
 // attract mode
@@ -181,6 +212,11 @@ const hud = new Hud({
   },
   onCollect: () => {
     audio.resume();
+    // During the winner spinner this button is the stop, not the cash-out.
+    if (mode === 'bonus') {
+      stopSpinner();
+      return;
+    }
     if (mode !== 'idle' || machine.inFreeSpins || machine.credits <= 0) return;
     enterAttract();
   },
@@ -303,8 +339,15 @@ async function playRound() {
   // Anticipation: if the stopped reels already carry two scatters, stretch the
   // reel that could complete the trigger.
   const scatterByReel = outcome.window.map((col) => col.filter((s) => s === SYM.SCATTER).length);
+  const bonusByReel = outcome.window.map((col) => col.filter((s) => s === SYM.BONUS).length);
   let running = 0;
   let anticipated = false;
+
+  // The bonus tease is the same idea taken further: the reel that brings the
+  // count to two is the last one that lands normally, and everything after it
+  // drops into slow motion under a camera push-in. If the second bonus lands on
+  // reel 5 there is nothing left to watch, so there is nothing to tease.
+  const teaseFrom = bonusTeaseFrom(bonusByReel);
 
   for (let i = 0; i < REEL_COUNT; i++) {
     let duration = 1.5 + i * 0.3;
@@ -312,6 +355,7 @@ async function playRound() {
       duration += 1.5;
       anticipated = true;
     }
+    if (teaseFrom >= 0 && i >= teaseFrom) duration += TEASE_EXTRA_SPIN;
     stage.reels[i].spinTo(outcome.stops[i], { delay: i * 0.13, duration });
     running += scatterByReel[i];
   }
@@ -321,8 +365,11 @@ async function playRound() {
     stage.matrix.show('HERE IT COMES', { color: PALETTE.red, mode: 'flash', hold: 2.2, border: 'alarm', priority: 2 });
   }
 
-  // Click each drum as it lands.
+  // Click each drum as it lands, and start the tease off the reels themselves
+  // rather than a timer - slow motion changes when they land, so anything on a
+  // clock would drift out of step with what the player is watching.
   let landed = 0;
+  let teasing = false;
   await waitUntil(() => {
     const stopped = stage.reels.filter((r) => r.isIdle).length;
     while (landed < stopped) {
@@ -330,11 +377,19 @@ async function playRound() {
       stage.bump(0.06);
       landed++;
     }
+    if (teaseFrom >= 0 && !teasing && stopped >= teaseFrom) {
+      teasing = true;
+      startBonusTease(teaseFrom);
+    }
     return stopped === REEL_COUNT;
   });
 
-  const settled = machine.settle();
-  await presentResult(settled.kind === 'nudges' ? await runNudgePhase(settled.count) : settled);
+  if (teasing) await endBonusTease(outcome);
+
+  let settled = machine.settle();
+  if (settled.kind === 'nudges') settled = await runNudgePhase(settled.count);
+  else if (settled.kind === 'bonus') settled = await runBonusPhase(settled.bonus);
+  await presentResult(settled);
 
   machine.ready();
   mode = 'idle';
@@ -351,6 +406,186 @@ async function playRound() {
     await wait(0.7);
     if (autoLeft >= 0 && machine.canSpin()) playRound();
   }
+}
+
+// ---------------------------------------------------------------------------
+// bonus round
+// ---------------------------------------------------------------------------
+
+/**
+ * First reel still to land when the second bonus symbol arrives, or -1 if there
+ * is nothing left to tease by then.
+ */
+function bonusTeaseFrom(bonusByReel) {
+  let running = 0;
+  for (let i = 0; i < REEL_COUNT; i++) {
+    running += bonusByReel[i];
+    if (running >= 2) return i < REEL_COUNT - 1 ? i + 1 : -1;
+  }
+  return -1;
+}
+
+function startBonusTease(fromReel) {
+  stage.setReelTimeScale(TEASE_TIME_SCALE);
+  stage.focusReels(fromReel);
+  audio.anticipate();
+  stage.pulse(0.8);
+  stage.matrix.show('BONUS COMING', {
+    color: PALETTE.gold, mode: 'flash', hold: TEASE_MESSAGE_HOLD, border: 'party', priority: 2,
+  });
+}
+
+/** Let the reels and camera go, and say so when the third bonus never came. */
+async function endBonusTease(outcome) {
+  stage.setReelTimeScale(1);
+  stage.releaseFocus();
+  // The tease message is held long enough to cover the whole slow-motion run, so
+  // whatever is left of it goes now - at equal priority the matrix pushes the
+  // outgoing message back onto the queue, and "BONUS COMING" would otherwise
+  // keep resurfacing between the lines announcing the round it was teasing.
+  stage.matrix.clearQueue();
+  if (outcome.bonus) return;
+
+  audio.lose();
+  stage.matrix.show('BAD LUCK', { color: PALETTE.red, mode: 'flash', hold: 1.6, border: 'alarm', priority: 2 });
+  await wait(1.3);
+}
+
+/** Runs the bonus round and returns the settled result once it is over. */
+async function runBonusPhase(bonus) {
+  mode = 'bonus';
+  audio.feature();
+  stage.pulse(2);
+  stage.matrix.burst(120, PALETTE.gold);
+  stage.highlightCells(machine.outcome.score.bonusCells, 0xff5a1f);
+  stage.matrix.showSequence([
+    { text: 'BONUS', mode: 'flash', color: PALETTE.gold, hold: 1.6, border: 'party', priority: 2 },
+    { text: BONUS_TITLES[bonus.kind], mode: 'scroll', color: PALETTE.gold, border: 'party', speed: 34, priority: 2 },
+  ]);
+  syncUi();
+  await wait(3.2);
+  stage.clearHighlights();
+  // The announcement has had its time; drop what is left of it so the round's
+  // own messages do not alternate with the title that introduced them.
+  stage.matrix.clearQueue();
+
+  if (bonus.kind === 'freeSpins') await runBonusFreeSpins(bonus);
+  else if (bonus.kind === 'spinner') await runWinnerSpinner(bonus);
+  else await runBigWin(bonus);
+
+  mode = 'paying';
+  // Each runner has had its say and been waited on; anything still queued would
+  // now alternate with the win presentation that pays the round out.
+  stage.matrix.clearQueue();
+  syncUi();
+  return machine.endBonus();
+}
+
+/**
+ * Hand the player a set of free spins. The existing tail of `playRound` plays
+ * them out on its own, at the usual triple multiplier, so the bonus round builds
+ * its total through the machinery that was already there.
+ */
+async function runBonusFreeSpins(bonus) {
+  machine.awardFreeSpins(bonus.freeSpins);
+  audio.bigWin();
+  stage.pulse(2);
+  stage.matrix.burst(120, PALETTE.magenta);
+  stage.matrix.showSequence([
+    { text: `${bonus.freeSpins} FREE SPINS`, mode: 'flash', color: PALETTE.magenta, hold: 2.0, border: 'party', priority: 2 },
+    { text: 'ALL LINE WINS PAY TRIPLE', mode: 'scroll', color: PALETTE.magenta, border: 'party', speed: 36, priority: 2 },
+  ]);
+  syncUi();
+  await wait(2.8);
+}
+
+/**
+ * Cycle the prizes and let the player take the one they stop on. The stop is
+ * genuinely theirs - the wheel is fixed by the game number, the moment is not -
+ * so the cycle tightens as it goes and the top prizes pass quickly.
+ */
+async function runWinnerSpinner(bonus) {
+  const prizes = bonus.prizes;
+  spinnerIndex = 0;
+  spinnerStopped = false;
+  stage.reels.forEach((reel, i) => reel.spinFree(SPINNER_SPEEDS[i]));
+  stage.matrix.show('PRESS COLLECT TO STOP', { mode: 'scroll', color: PALETTE.gold, border: 'party', speed: 38, priority: 2 });
+  syncUi();
+  await wait(2.2);
+
+  const endsAt = performance.now() + SPINNER_TIMEOUT;
+  let step = SPINNER_STEP;
+  spinnerLive = true;
+  syncUi();
+  while (!spinnerStopped && performance.now() < endsAt) {
+    showSpinnerPrize(prizes[spinnerIndex], step);
+    audio.tick();
+    await wait(step);
+    if (spinnerStopped) break;
+    spinnerIndex = (spinnerIndex + 1) % prizes.length;
+    step = Math.max(SPINNER_STEP_MIN, step * 0.93);
+  }
+  spinnerLive = false;
+
+  const prize = prizes[spinnerIndex];
+  machine.awardBonus(prize);
+  stage.reels.forEach((reel, i) => reel.spinTo(machine.outcome.stops[i], { duration: 0.8 + i * 0.1, extraTurns: 0 }));
+
+  audio.bigWin();
+  stage.pulse(1.6);
+  stage.matrix.burst(120, PALETTE.gold);
+  stage.matrix.clearQueue();
+  stage.matrix.show(`YOU WIN ${prize.toFixed(2)}`, { mode: 'flash', color: PALETTE.gold, hold: 2.2, border: 'party', priority: 3 });
+  syncUi();
+  await waitUntil(() => stage.reels.every((r) => r.isIdle));
+  await wait(1.4);
+}
+
+/** One prize on the matrix, held exactly as long as this step of the cycle. */
+function showSpinnerPrize(prize, hold) {
+  // The queue is cleared each step: at equal priority a new message pushes the
+  // old one back into the queue, and a cycle this long would otherwise leave a
+  // pile of stale prizes to play out after the player has stopped.
+  stage.matrix.clearQueue();
+  stage.matrix.show(`WIN ${prize.toFixed(2)}`, {
+    color: PALETTE.gold, hold, border: 'party', priority: 3,
+  });
+}
+
+/** Called by the Collect button while the spinner is cycling. */
+function stopSpinner() {
+  if (!spinnerLive || spinnerStopped) return;
+  spinnerStopped = true;
+  audio.click();
+}
+
+/**
+ * Spin straight to five of a kind. The reels land on a real board and it is
+ * scored the usual way, so the win the player is paid is the win they can count
+ * along the centre line.
+ */
+async function runBigWin(bonus) {
+  const stops = stopsForFiveOfAKind(bonus.symbol);
+  const def = SYMBOLS[bonus.symbol];
+  stage.matrix.show(`FIVE ${def.name.toUpperCase()}S COMING`, {
+    mode: 'scroll', color: PALETTE.gold, border: 'party', speed: 36, priority: 2,
+  });
+  audio.reelStart();
+  stage.reels.forEach((reel, i) => reel.spinTo(stops[i], { delay: i * 0.12, duration: 1.6 + i * 0.3 }));
+
+  let landed = 0;
+  await waitUntil(() => {
+    const stopped = stage.reels.filter((r) => r.isIdle).length;
+    while (landed < stopped) {
+      audio.reelStop(landed);
+      stage.bump(0.08);
+      landed++;
+    }
+    return stopped === REEL_COUNT;
+  });
+
+  machine.applyBonusStops(stops);
+  await wait(0.4);
 }
 
 /** Runs the nudge feature and returns the settled result once it is over. */
@@ -506,6 +741,9 @@ function paintHolds() {
 
 function syncUi() {
   const attract = mode === 'attract';
+  // The spinner is the one moment Collect is not a cash-out, and the round is
+  // waiting on that press - so the button stays live and asks for it. The other
+  // two bonus kinds run themselves, and leave it dark.
   const ui = {
     mode,
     // Collecting banks the lot, so the win meter starts clean rather than
@@ -516,7 +754,9 @@ function syncUi() {
       : mode === 'nudge' ? 'Done'
         : mode === 'paying' ? 'Skip'
           : machine.inFreeSpins ? 'Free' : 'Spin',
-    collectEnabled: mode === 'idle' && !machine.inFreeSpins && machine.credits > 0,
+    collectEnabled: spinnerLive || (mode === 'idle' && !machine.inFreeSpins && machine.credits > 0),
+    collectLabel: spinnerLive ? 'Stop' : 'Collect',
+    collectArmed: spinnerLive,
     autoplay: autoLeft > 0,
     autoLeft,
   };
