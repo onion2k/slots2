@@ -231,12 +231,15 @@ reel window at any size.
 
 Two separate things, easy to confuse because a cabinet does both at once:
 
-**Attract** is a machine state (`mode === 'attract'`). Collect banks the meter,
-empties the machine and drops it into attract: the dot matrix loops "Add credits
-to start", the five drums free-run at unrelated speeds so they never fall into
-step, and a lamp steps round the reel buttons. Either +100 credits or Spin feeds
-it and wakes it up. Spin does *not* play a round from attract — the player still
-chooses when to spend, so one press cannot cost them a stake.
+**Attract** is a machine state (`mode === 'attract'`). The page loads into it
+with a zero meter — the cabinet starts empty rather than handing out a float —
+and Collect returns to it, banking the meter on the way. In attract the dot
+matrix alternates the title with "Add credits to start", the five drums free-run
+at unrelated speeds so they never fall into step, and a lamp steps round the reel
+buttons. Either +100 credits or Spin feeds it and wakes it up. Spin does *not*
+play a round from attract — the player still chooses when to spend, so one press
+cannot cost them a stake. The `PAID` announcement is skipped when nothing was
+banked, which is what keeps "PAID 0.00" off the boot screen.
 
 **The camera tour** is what the camera does while nobody is playing: four slow
 shots — low under the marquee, in on the drums, high and wide, down over the

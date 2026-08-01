@@ -17,7 +17,9 @@ import { Audio } from './audio.js';
 
 const stage = new Stage(document.getElementById('scene'));
 const audio = new Audio();
-const machine = new SlotMachine({ credits: 200, stakePerLine: 0.2, lines: 20 });
+// Empty, like a cabinet nobody has played yet: boot drops straight into attract
+// and the player feeds it, rather than the machine handing out a free float.
+const machine = new SlotMachine({ credits: 0, stakePerLine: 0.2, lines: 20 });
 
 /** Presentation mode, distinct from the rules engine's own state. */
 let mode = 'idle'; // idle | spinning | nudge | paying | attract
@@ -49,8 +51,11 @@ const IDLE_MESSAGES = [
   { text: 'Every spin is decided by one game number  -  replay it to see the same result', mode: 'scroll', color: PALETTE.cyan, speed: 36, border: 'idle' },
 ];
 
-// Too wide for the 96-dot matrix to hold still, so it scrolls.
+// The prompt is too wide for the 96-dot matrix to hold still, so it scrolls. It
+// alternates with the title because this is now the boot state too, and the
+// game should say its name before it asks for money.
 const ATTRACT_MESSAGES = [
+  { text: 'Tiny Slots', mode: 'rainbow', hold: 2.4, border: 'party' },
   { text: 'Add credits to start', mode: 'scroll', color: PALETTE.gold, speed: 30, border: 'party' },
 ];
 
@@ -66,13 +71,17 @@ function enterAttract() {
   stage.matrix.clearQueue();
   stage.matrix.setIdleMessages(ATTRACT_MESSAGES);
   // Announced over the top of the attract loop, which takes back over once the
-  // payout has been read out.
-  stage.matrix.show(`PAID ${banked.toFixed(2)}`, {
-    color: PALETTE.gold, mode: 'flash', hold: 2.0, border: 'party', priority: 2,
-  });
+  // payout has been read out. Skipped when there was nothing to bank - this is
+  // also the boot path, and "PAID 0.00" over an empty machine reads as a fault
+  // rather than a payout.
+  if (banked > 0) {
+    stage.matrix.show(`PAID ${banked.toFixed(2)}`, {
+      color: PALETTE.gold, mode: 'flash', hold: 2.0, border: 'party', priority: 2,
+    });
+    audio.bigWin();
+  }
 
   stage.reels.forEach((reel, i) => reel.spinFree(ATTRACT_SPEEDS[i]));
-  audio.bigWin();
   syncUi();
 }
 
@@ -541,11 +550,11 @@ function initialBoard() {
   machine.lastStops = START_STOPS.slice();
 }
 
-stage.matrix.setIdleMessages(IDLE_MESSAGES);
-
 initialBoard();
 hud.setMuted(false);
-syncUi();
+// An empty machine has only one sensible resting state, and it is the one the
+// Collect path already builds: drums free-running under "Add credits to start".
+enterAttract();
 
 // The control bar's height changes as it wraps, so feed it back to the stage and
 // let it frame the cabinet in whatever space is left.
