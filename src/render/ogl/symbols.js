@@ -9,7 +9,7 @@
 import { Transform, Mesh, Geometry, Program } from 'ogl';
 import { SYM, SYMBOLS } from '../../game/symbols.js';
 import {
-  extrudePolygon, lathe, roundedBox, octahedron, sphere, cylinder, torus,
+  extrudePolygon, lathe, roundedBox, sphere, cylinder, torus,
   starOutline, roundedRectOutline,
 } from './geometry.js';
 import { standardVertex, standardFragment, materialUniforms } from './lighting.js';
@@ -19,11 +19,14 @@ const BEVEL = { size: 0.035, thickness: 0.035, segments: 3 };
 const SMALL_BEVEL = { size: 0.015, thickness: 0.015, segments: 2 };
 
 const metal = (color, emissive, o = {}) => ({
-  color, emissive, metalness: o.metalness ?? 0.9, roughness: o.roughness ?? 0.25,
+  color, emissive, metalness: o.metalness ?? 0.95, roughness: o.roughness ?? 0.22,
   emissiveIntensity: o.emissiveIntensity ?? 0.6, opacity: o.opacity ?? 1,
 });
+// Fruit: a dielectric (no metalness at all) with low roughness, so it catches
+// tight specular highlights like moulded plastic instead of a metal's tinted,
+// almost-diffuse-free reflections.
 const glossy = (color, emissive, emissiveIntensity = 0.45) => ({
-  color, emissive, metalness: 0.15, roughness: 0.18, emissiveIntensity, opacity: 1,
+  color, emissive, metalness: 0, roughness: 0.2, emissiveIntensity, opacity: 1,
 });
 
 /**
@@ -64,17 +67,43 @@ function partsFor(id, geo) {
     case SYM.CHERRY: {
       const skin = glossy(def.color, def.glow, 0.35);
       const berry = geo('berry', () => sphere(0.26, 20, 14));
-      const stemGeo = geo('cherryStem', () => torus(0.3, 0.028, 6, 14, Math.PI * 0.55));
       const stemMat = metal(0x2f7d32, 0x0a2a0c, { metalness: 0.3, roughness: 0.6, emissiveIntensity: 0.2 });
+
+      // Straight segments explicitly anchored between each berry and the leaf,
+      // instead of freestanding arcs, so nothing floats disconnected: a bent
+      // torus arc's endpoints don't naturally land on the berry surface or the
+      // leaf, which is what was leaving a gap.
+      const stemUnit = geo('stemUnit', () => cylinder(1, 1, 1, 8));
+      const tubeR = 0.032;
+      const seg = (a, b) => {
+        const dx = b[0] - a[0], dy = b[1] - a[1];
+        const len = Math.hypot(dx, dy);
+        return {
+          geometry: stemUnit,
+          material: stemMat,
+          position: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2],
+          rotation: [0, 0, Math.atan2(-dx, dy)],
+          scale: [tubeR, len * 1.1, tubeR],
+        };
+      };
+
+      const leafAnchor = [0, 0.28, 0.01];
+      const leftAttach = [-0.09, 0.016, 0];
+      const leftMid = [-0.2, 0.16, 0.005];
+      const rightAttach = [0.119, -0.103, 0.02];
+      const rightMid = [0.2, 0.08, 0.015];
+
       return [
         { geometry: berry, material: skin, position: [-0.2, -0.22, 0] },
         { geometry: berry, material: skin, position: [0.22, -0.32, 0.02], scale: [0.92, 0.92, 0.92] },
-        { geometry: stemGeo, material: stemMat, position: [-0.2, 0.06, 0], rotation: [0, 0, Math.PI * 0.55] },
-        { geometry: stemGeo, material: stemMat, position: [0.22, -0.04, 0.02], rotation: [0, 0, Math.PI * 0.32] },
+        seg(leftAttach, leftMid),
+        seg(leftMid, leafAnchor),
+        seg(rightAttach, rightMid),
+        seg(rightMid, leafAnchor),
         {
           geometry: geo('leaf', () => extrudePolygon([[0, 0], [0.28, 0.14], [0.44, 0.02], [0.2, -0.12]], 0.05, SMALL_BEVEL)),
           material: metal(0x4caf50, 0x123d15, { metalness: 0.2, roughness: 0.5, emissiveIntensity: 0.25 }),
-          position: [0, 0.3, 0],
+          position: leafAnchor,
         },
       ];
     }
@@ -115,7 +144,9 @@ function partsFor(id, geo) {
         { geometry: geo('bellBody', () => lathe(profile, 24)), material: metal(def.color, def.glow, { emissiveIntensity: 0.5, roughness: 0.18 }) },
         { geometry: geo('bellLip', () => torus(0.44, 0.05, 8, 24)), material: metal(0xfff0b0, def.glow, { emissiveIntensity: 0.6 }), position: [0, -0.34, 0], rotation: [Math.PI / 2, 0, 0] },
         { geometry: geo('bellClapper', () => sphere(0.12, 12, 8)), material: metal(0x3a2a00, 0x140d00, { emissiveIntensity: 0.2 }), position: [0, -0.42, 0] },
-        { geometry: geo('bellRing', () => torus(0.08, 0.025, 6, 14)), material: metal(0xfff0b0, def.glow, { emissiveIntensity: 0.5 }), position: [0, 0.48, 0] },
+        // Standing loop, overlapping down into the bell's tip so it reads as
+        // welded on rather than a separate ring floating above it.
+        { geometry: geo('bellRing', () => torus(0.08, 0.025, 6, 14)), material: metal(0xfff0b0, def.glow, { emissiveIntensity: 0.5 }), position: [0, 0.43, 0], rotation: [Math.PI / 2, 0, 0] },
       ];
     }
     case SYM.BAR: {
@@ -138,19 +169,20 @@ function partsFor(id, geo) {
         ], 0.2, BEVEL)),
         material: metal(def.color, def.glow, { emissiveIntensity: 0.7, roughness: 0.15 }),
       }];
-    case SYM.DIAMOND:
-      return [
-        {
-          geometry: geo('gem', () => octahedron(0.46)),
-          material: { color: def.color, emissive: def.glow, emissiveIntensity: 0.75, metalness: 0.25, roughness: 0.08, opacity: 0.82 },
-          scale: [1, 1.15, 0.8],
-        },
-        {
-          geometry: geo('gemHalo', () => torus(0.42, 0.02, 6, 24)),
-          material: { color: 0xbdf3ff, emissive: 0x40e0ff, emissiveIntensity: 1.1, metalness: 0.2, roughness: 0.4, opacity: 1 },
-          rotation: [Math.PI / 2, 0, 0],
-        },
+    case SYM.DIAMOND: {
+      // Faceted brilliant-cut profile revolved with a low segment count so the
+      // sides read as flat facets: a long pointed pavilion below the girdle,
+      // a short crown above it - not the symmetric top/bottom point a plain
+      // octahedron gives.
+      const profile = [
+        [0, -0.52], [0.14, -0.34], [0.30, -0.14], [0.4, 0],
+        [0.3, 0.1], [0.16, 0.18], [0, 0.24],
       ];
+      return [{
+        geometry: geo('gem', () => lathe(profile, 8)),
+        material: { color: def.color, emissive: def.glow, emissiveIntensity: 0.5, metalness: 0.15, roughness: 0.06, opacity: 1 },
+      }];
+    }
     case SYM.WILD:
       return [{
         geometry: geo('wild', () => extrudePolygon([
@@ -158,7 +190,9 @@ function partsFor(id, geo) {
           [0.3, 0.42], [0.5, 0.42], [0.26, -0.44], [0.08, -0.44], [0, -0.16],
           [-0.08, -0.44], [-0.26, -0.44],
         ], 0.22, BEVEL)),
-        material: { color: def.color, emissive: def.color, emissiveIntensity: 0.9, metalness: 0.75, roughness: 0.2, opacity: 1 },
+        // Bright enough to clear the bloom threshold on its own, so the wild
+        // actually glows instead of just reading as a glossy magenta letter.
+        material: { color: def.color, emissive: def.color, emissiveIntensity: 2.4, metalness: 0.2, roughness: 0.3, opacity: 1 },
       }];
     case SYM.SCATTER:
       return [
