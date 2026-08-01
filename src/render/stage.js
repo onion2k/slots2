@@ -50,7 +50,13 @@ export class Stage {
 
     this.scene = new Transform();
 
-    this.camera = new Camera(this.gl, { fov: 42, near: 0.1, far: 125 });
+    // near stays far enough back that the depth buffer keeps real precision at
+    // the cabinet's actual distance (13+ units) - the camera never gets within
+    // 1 unit of anything in normal play. With near this close to far, z-fighting
+    // between near-coplanar surfaces (the marquee lip against the dot-matrix
+    // panel behind it, roughly 0.01 units apart) becomes visible as the camera's
+    // idle drift sweeps the view angle - hence the sinusoidal flicker.
+    this.camera = new Camera(this.gl, { fov: 42, near: 1, far: 125 });
     // Distance and vertical offset are solved in resize() from the viewport.
     this.cameraBaseY = CABINET_CENTRE_Y;
     this._bottomInset = 0;
