@@ -3,12 +3,13 @@
  * dot matrix. Knows nothing about the rules - `main.js` drives it.
  */
 
-import { Renderer, Camera, Transform, Mesh, Geometry, Vec3, Raycast, Vec2 } from 'ogl';
+import { Renderer, Camera, Transform, Geometry, Vec3, Raycast, Vec2 } from 'ogl';
 
 import { Reel } from './ogl/reel.js';
 import { buildCabinet, cellPosition } from './ogl/cabinet.js';
 import { DotMatrix } from './ogl/dotmatrix.js';
-import { createSymbolFactory, createMaterialCache } from './ogl/symbols.js';
+import { createSymbolFactory } from './ogl/symbols.js';
+import { createMaterialCache, materialMesh, setMaterial } from './ogl/material.js';
 import { createLightUniforms, MAX_POINT_LIGHTS, srgbToLinear } from './ogl/lighting.js';
 import { plane } from './ogl/geometry.js';
 import { Bloom } from './ogl/bloom.js';
@@ -150,7 +151,7 @@ export class Stage {
 
   _buildCabinet() {
     this.cabinet = buildCabinet({
-      gl: this.gl, material: this.material, lightUniforms: this.lightUniforms, drumRadius: this.drumRadius,
+      gl: this.gl, material: this.material, drumRadius: this.drumRadius,
     });
     this.cabinet.group.setParent(this.scene);
     this.buttonsByName = new Map();
@@ -166,7 +167,7 @@ export class Stage {
 
   _buildFloor() {
     const floorMaterial = this.material({ color: 0x0a0a12, emissive: 0x000000, emissiveIntensity: 0, metalness: 0.6, roughness: 0.35, opacity: 1 });
-    const floor = new Mesh(this.gl, { geometry: new Geometry(this.gl, plane(60, 40)), program: floorMaterial });
+    const floor = materialMesh(this.gl, new Geometry(this.gl, plane(60, 40)), floorMaterial);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -7.6;
     floor.setParent(this.scene);
@@ -338,13 +339,13 @@ export class Stage {
     // so far past the bloom threshold that a big win turns into a white haze.
     const breathe = 1 + Math.sin(this.time * 1.6) * 0.12 + this.neonPulse * 0.5;
     for (const part of this.cabinet.neonParts) {
-      const u = part.program.uniforms.uEmissiveIntensity;
-      if (part.program.userData === undefined) part.program.userData = { baseEmissive: u.value };
-      u.value = part.program.userData.baseEmissive * breathe;
+      const u = part.material.uniforms.uEmissiveIntensity;
+      if (part.material.userData === undefined) part.material.userData = { baseEmissive: u.value };
+      u.value = part.material.userData.baseEmissive * breathe;
     }
 
     // Marquee bulb chase. The pattern only changes on whole-step boundaries, so
-    // reassigning 26 programs every frame is wasted work - skip unless the
+    // reassigning 26 materials every frame is wasted work - skip unless the
     // chase has actually advanced.
     this.bulbPhase += dt * (3 + this.neonPulse * 12);
     const bulbStep = Math.floor(this.bulbPhase);
@@ -353,7 +354,7 @@ export class Stage {
       const bulbs = this.cabinet.bulbs;
       const { lit, dim } = this.cabinet.bulbMaterials;
       for (let i = 0; i < bulbs.length; i++) {
-        bulbs[i].program = (bulbStep + i) % 3 === 0 ? lit : dim;
+        setMaterial(bulbs[i], (bulbStep + i) % 3 === 0 ? lit : dim);
       }
     }
 
@@ -362,7 +363,7 @@ export class Stage {
       const ud = b.userData;
       ud.pressed = Math.max(0, (ud.pressed ?? 0) - dt * 0.8);
       b.position.z = ud.baseZ - ud.pressed;
-      const u = ud.capProgram.uniforms;
+      const u = ud.capMaterial.uniforms;
       const wantLit = ud.lit && ud.enabled;
       const flash = wantLit ? 0.6 + Math.abs(Math.sin(this.time * 4)) * 1.9 : ud.enabled ? 0.3 : 0.05;
       u.uEmissiveIntensity.value += (flash - u.uEmissiveIntensity.value) * Math.min(1, dt * 12);

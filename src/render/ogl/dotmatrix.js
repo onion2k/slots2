@@ -10,6 +10,7 @@
 import { Transform, Mesh, Geometry, Program } from 'ogl';
 import { glyph, GLYPH_WIDTH, GLYPH_HEIGHT, GLYPH_SPACING, textWidth } from '../font5x7.js';
 import { box } from './geometry.js';
+import { materialMesh } from './material.js';
 
 // Point sprites have no mipmapping: as a dot's true projected size shrinks
 // with distance, its circular cutout (drawn via `discard`, not primitive
@@ -110,7 +111,7 @@ export class DotMatrix {
     this.group = new Transform();
     const panelW = width * spacing + 0.34;
     const panelH = height * spacing + 0.3;
-    const panel = new Mesh(gl, { geometry: new Geometry(gl, box(panelW, panelH, 0.16)), program: panelMaterial });
+    const panel = materialMesh(gl, new Geometry(gl, box(panelW, panelH, 0.16)), panelMaterial);
     panel.position.z = -0.12;
     panel.setParent(this.group);
     this.points.setParent(this.group);
