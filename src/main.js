@@ -457,7 +457,6 @@ const trackInsets = () => {
 const insetObserver = new ResizeObserver(trackInsets);
 insetObserver.observe(document.querySelector('.hud-bottom'));
 insetObserver.observe(document.querySelector('.panel-left'));
-insetObserver.observe(document.querySelector('.panel-right'));
 window.addEventListener('resize', trackInsets);
 trackInsets();
 

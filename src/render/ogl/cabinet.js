@@ -10,7 +10,10 @@ import { box, cylinder, sphere, roundedBox, plane } from './geometry.js';
 import { standardVertex, standardFragment, materialUniforms } from './lighting.js';
 
 export const WINDOW_HALF_W = (REEL_COUNT * REEL_WIDTH) / 2;
-export const WINDOW_HALF_H = (ROW_COUNT * CELL_HEIGHT) / 2;
+// One extra cell of height, split half above and half below the payline rows,
+// so the window previews the symbol about to nudge in or out (half, full,
+// full, full, half - four symbols' worth of vertical space for three rows).
+export const WINDOW_HALF_H = ((ROW_COUNT + 1) * CELL_HEIGHT) / 2;
 
 /** Opening in the marquee lip that the dot matrix shows through. */
 export const MATRIX_WINDOW_W = 7.5;
@@ -72,8 +75,10 @@ export function buildCabinet({ gl, material, lightUniforms, drumRadius }) {
   const shell = material({ color: 0x2a1040, emissive: 0x000000, emissiveIntensity: 0, metalness: 0.5, roughness: 0.38, opacity: 1 });
 
   const bezelZ = 0.62;
-  const outerW = WINDOW_HALF_W * 2 + 1.7;
-  const outerH = WINDOW_HALF_H * 2 + 1.0;
+  // Thin enough that the reels fill almost the entire cabinet face - just
+  // enough margin for the fascia to mask the round drums behind it.
+  const outerW = WINDOW_HALF_W * 2 + 0.4;
+  const outerH = WINDOW_HALF_H * 2 + 0.3;
 
   // --- interior shroud: five planes so the front stays open ----------------
   const shroudProgram = new Program(gl, {
@@ -106,28 +111,10 @@ export function buildCabinet({ gl, material, lightUniforms, drumRadius }) {
   shroud.setParent(group);
 
   // --- fascia: tall enough to hide the parts of the drums outside the window
-  const fasciaOuterW = outerW + 1.0;
+  const fasciaOuterW = outerW + 0.2;
   const fasciaOuterH = (drumRadius + 1.1) * 2;
   const fascia = frameBoxes(gl, shell, fasciaOuterW, fasciaOuterH, WINDOW_HALF_W * 2, WINDOW_HALF_H * 2, 0.2);
   for (const m of fascia) { m.position.z += bezelZ - 0.14; m.setParent(group); }
-
-  // --- bezel: the decorative frame that sits on top of the fascia ---------
-  const bezel = frameBoxes(gl, darkMetal, outerW, outerH, WINDOW_HALF_W * 2, WINDOW_HALF_H * 2, 0.34);
-  for (const m of bezel) { m.position.z += bezelZ; m.setParent(group); }
-
-  // Chrome lip around the window opening.
-  const lipThickness = 0.07;
-  const lips = [
-    { w: WINDOW_HALF_W * 2 + lipThickness * 2, h: lipThickness, x: 0, y: WINDOW_HALF_H },
-    { w: WINDOW_HALF_W * 2 + lipThickness * 2, h: lipThickness, x: 0, y: -WINDOW_HALF_H },
-    { w: lipThickness, h: WINDOW_HALF_H * 2, x: -WINDOW_HALF_W, y: 0 },
-    { w: lipThickness, h: WINDOW_HALF_H * 2, x: WINDOW_HALF_W, y: 0 },
-  ];
-  for (const l of lips) {
-    const m = new Mesh(gl, { geometry: new Geometry(gl, roundedBox(l.w, l.h, 0.5, 0.03)), program: chrome });
-    m.position.set(l.x, l.y, bezelZ + 0.05);
-    m.setParent(group);
-  }
 
   // Reel dividers.
   for (let i = 1; i < REEL_COUNT; i++) {
@@ -168,13 +155,11 @@ export function buildCabinet({ gl, material, lightUniforms, drumRadius }) {
     neonParts.push(strip);
   }
 
-  // --- marquee housing ----------------------------------------------------
+  // --- marquee lip ---------------------------------------------------------
   const marqueeY = outerH / 2 + 1.35;
-  const housing = new Mesh(gl, { geometry: new Geometry(gl, roundedBox(outerW + 0.9, 2.4, 0.7, 0.14)), program: shell });
-  housing.position.set(0, marqueeY, bezelZ - 0.15);
-  housing.setParent(group);
 
-  // The lip is a frame, not a plate - the dot matrix shows through the hole.
+  // A frame, not a plate - no backing box, so nothing sits above the dot
+  // matrix but the chrome lip and the bulb chase.
   const lipOuterW = outerW + 1.0, lipOuterH = 2.0;
   const housingLip = frameBoxes(gl, chrome, lipOuterW, lipOuterH, MATRIX_WINDOW_W, MATRIX_WINDOW_H, 0.14);
   for (const m of housingLip) { m.position.y += marqueeY; m.position.z += bezelZ + 0.22; m.setParent(group); }

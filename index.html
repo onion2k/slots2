@@ -27,22 +27,6 @@
         </div>
       </aside>
 
-      <aside class="panel panel-right">
-        <div class="rng-box">
-          <span class="rng-label">Game number</span>
-          <span class="rng-value" id="m-seed">—</span>
-          <div class="rng-actions">
-            <button class="mini" id="btn-replay" title="Play the same number again">Replay</button>
-            <button class="mini" id="btn-paytable">Paytable</button>
-          </div>
-          <label class="rng-force">
-            <span>Force next</span>
-            <input id="seed-input" maxlength="8" placeholder="hex e.g. 1A2B3C4D" spellcheck="false" />
-          </label>
-          <div class="rng-history" id="seed-history"></div>
-        </div>
-      </aside>
-
       <!-- Split into two clusters so the cabinet's own 3D button deck stays
            visible and clickable through the gap in the middle. -->
       <footer class="hud-bottom">
@@ -99,6 +83,25 @@
         </div>
       </footer>
     </div>
+
+    <button class="debug-btn" id="btn-debug" aria-label="Open debug menu">⚙</button>
+    <div class="debug-backdrop" id="debug-backdrop"></div>
+    <aside class="debug-drawer" id="debug-drawer">
+      <button class="modal-close" id="btn-debug-close" aria-label="Close">×</button>
+      <div class="rng-box">
+        <span class="rng-label">Game number</span>
+        <span class="rng-value" id="m-seed">—</span>
+        <div class="rng-actions">
+          <button class="mini" id="btn-replay" title="Play the same number again">Replay</button>
+          <button class="mini" id="btn-paytable">Paytable</button>
+        </div>
+        <label class="rng-force">
+          <span>Force next</span>
+          <input id="seed-input" maxlength="8" placeholder="hex e.g. 1A2B3C4D" spellcheck="false" />
+        </label>
+        <div class="rng-history" id="seed-history"></div>
+      </div>
+    </aside>
 
     <div class="modal" id="paytable" hidden>
       <div class="modal-inner">

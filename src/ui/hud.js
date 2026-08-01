@@ -37,7 +37,10 @@ export class Hud {
       payGrid: $('pay-grid'),
       bottom: document.querySelector('.hud-bottom'),
       features: document.querySelector('.panel-left'),
-      rngBox: document.querySelector('.rng-box'),
+      debugBtn: $('btn-debug'),
+      debugClose: $('btn-debug-close'),
+      debugDrawer: $('debug-drawer'),
+      debugBackdrop: $('debug-backdrop'),
     };
 
     this._wire();
@@ -58,6 +61,10 @@ export class Hud {
     this.el.paytable.addEventListener('click', (e) => {
       if (e.target === this.el.paytable) this.el.paytable.hidden = true;
     });
+
+    this.el.debugBtn.addEventListener('click', () => this.setDebugOpen(true));
+    this.el.debugClose.addEventListener('click', () => this.setDebugOpen(false));
+    this.el.debugBackdrop.addEventListener('click', () => this.setDebugOpen(false));
 
     this.el.betButtons.forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -82,7 +89,10 @@ export class Hud {
         this.h.onSpin();
       }
       if (e.code === 'KeyP') this.el.paytable.hidden = !this.el.paytable.hidden;
-      if (e.code === 'Escape') this.el.paytable.hidden = true;
+      if (e.code === 'Escape') {
+        this.el.paytable.hidden = true;
+        this.setDebugOpen(false);
+      }
       if (e.code >= 'Digit1' && e.code <= 'Digit5') this.h.onReelKey(Number(e.code.slice(-1)) - 1);
     });
   }
@@ -148,12 +158,15 @@ export class Hud {
   /** Viewport space the HUD occupies at each edge, for framing the 3D view. */
   insets() {
     const bar = this.el.bottom.getBoundingClientRect();
-    let top = 0;
-    for (const el of [this.el.features, this.el.rngBox]) {
-      const r = el.getBoundingClientRect();
-      if (r.height > 0) top = Math.max(top, r.bottom);
-    }
-    return { top: top + 12, bottom: bar.height + 20 };
+    const features = this.el.features.getBoundingClientRect();
+    const top = (features.height > 0 ? features.bottom : 0) + 12;
+    return { top, bottom: bar.height + 20 };
+  }
+
+  /** Open or close the off-canvas debug drawer (game number, replay, force-seed). */
+  setDebugOpen(open) {
+    this.el.debugDrawer.classList.toggle('open', open);
+    this.el.debugBackdrop.classList.toggle('open', open);
   }
 
   setSeed(gameNumber) {
