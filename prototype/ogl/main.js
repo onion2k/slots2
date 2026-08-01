@@ -13,13 +13,13 @@
 import { Renderer, Camera, Transform, Mesh, Geometry, Program, Mat4, Vec3 } from 'ogl';
 
 import { REEL_STRIPS } from '../../src/game/symbols.js';
-import { cylinder, torus, plane, roundedBox } from './geometry.js';
+import { cylinder, torus, plane, roundedBox } from '../../src/render/ogl/geometry.js';
 import {
   standardVertex, standardFragment, materialUniforms, srgbToLinear,
   createLightUniforms, MAX_POINT_LIGHTS,
-} from './lighting.js';
-import { createSymbolFactory, createMaterialCache } from './symbols.js';
-import { Bloom } from './bloom.js';
+} from '../../src/render/ogl/lighting.js';
+import { createSymbolFactory, createMaterialCache } from '../../src/render/ogl/symbols.js';
+import { Bloom } from '../../src/render/ogl/bloom.js';
 
 const CELL_HEIGHT = 0.84;
 const REEL_WIDTH = 1.12;

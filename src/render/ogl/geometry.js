@@ -269,6 +269,11 @@ export function roundedBox(w, h, d, radius = 0.08, cornerSegments = 4, bevel = {
   return extrudePolygon(outline, d, bevel);
 }
 
+/** Axis-aligned box, flat shaded. */
+export function box(w = 1, h = 1, d = 1) {
+  return roundedBox(w, h, d, 0.0001, 1, { size: 0, thickness: 0, segments: 1 });
+}
+
 export function octahedron(radius = 1) {
   const v = [
     [radius, 0, 0], [-radius, 0, 0], [0, radius, 0],

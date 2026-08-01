@@ -7,7 +7,7 @@
  */
 
 import { Transform, Mesh, Geometry, Program } from 'ogl';
-import { SYM, SYMBOLS } from '../../src/game/symbols.js';
+import { SYM, SYMBOLS } from '../../game/symbols.js';
 import {
   extrudePolygon, lathe, roundedBox, octahedron, sphere, cylinder, torus,
   starOutline, roundedRectOutline,

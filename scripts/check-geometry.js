@@ -15,9 +15,9 @@
  */
 
 import {
-  extrudePolygon, lathe, roundedBox, octahedron, sphere, cylinder, torus, plane,
+  extrudePolygon, lathe, roundedBox, box, octahedron, sphere, cylinder, torus, plane,
   starOutline, roundedRectOutline, windingErrorRate, signedVolume,
-} from '../prototype/ogl/geometry.js';
+} from '../src/render/ogl/geometry.js';
 
 const bellProfile = [];
 for (let i = 0; i <= 12; i++) {
@@ -49,6 +49,7 @@ const closed = {
     [-0.08, -0.44], [-0.26, -0.44],
   ], 0.22, BEVEL),
   'roundedBox': roundedBox(1, 0.5, 0.2, 0.08, 4),
+  'box': box(1, 0.5, 0.2),
   'roundedRect outline': extrudePolygon(roundedRectOutline(1, 0.5, 0.1), 0.2, BEVEL),
 };
 
