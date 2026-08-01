@@ -47,6 +47,10 @@ function frameBoxes(gl, mat, outerW, outerH, holeW, holeH, depth) {
   const sideW = (outerW - holeW) / 2;
   const parts = [];
   const push = (w, h, x, y) => {
+    // A hole wider or taller than the frame leaves no border on that side. Without
+    // this the negative extent builds an inside-out box, which reads as a stray
+    // dark wedge poking out of the frame.
+    if (w <= 0 || h <= 0) return;
     const mesh = materialMesh(gl, new Geometry(gl, box(w, h, depth)), mat);
     mesh.position.set(x, y, 0);
     parts.push(mesh);
@@ -101,9 +105,13 @@ export function buildCabinet({ gl, material, drumRadius }) {
   for (const m of [back, top, bottom, left, right]) m.setParent(shroud);
   shroud.setParent(group);
 
-  // --- fascia: tall enough to hide the parts of the drums outside the window
+  // --- fascia: masks the drums outside the window --------------------------
+  // Only as deep as it takes to reach behind the marquee housing above and the
+  // button deck below, both of which mask everything past that. Sizing it to the
+  // whole drum instead left a bare slab standing proud above the marquee.
+  const FASCIA_OVERLAP = 0.92;
   const fasciaOuterW = outerW + 0.2;
-  const fasciaOuterH = (drumRadius + 1.1) * 2;
+  const fasciaOuterH = WINDOW_HALF_H * 2 + FASCIA_OVERLAP * 2;
   const fascia = frameBoxes(gl, shell, fasciaOuterW, fasciaOuterH, WINDOW_HALF_W * 2, WINDOW_HALF_H * 2, 0.2);
   for (const m of fascia) { m.position.z += bezelZ - 0.14; m.setParent(group); }
 
@@ -119,11 +127,17 @@ export function buildCabinet({ gl, material, drumRadius }) {
   const tubeMatA = neonMaterial(material, 0x00e5ff, 1.5);
   const tubeMatB = neonMaterial(material, 0xff2bd6, 1.35);
   const tubeR = 0.05;
+  // Each tube stops at the centreline of the two it meets, so the four join into
+  // one rectangle. Running every tube the full span instead left all four corners
+  // with a stub of tube overhanging past the joint.
+  const tubeInset = 0.12;
+  const tubeSpanW = outerW - tubeInset * 2;
+  const tubeSpanH = outerH - tubeInset * 2;
   const tubeDefs = [
-    { len: outerW, x: 0, y: outerH / 2 - 0.12, rot: [0, 0, Math.PI / 2], mat: tubeMatA },
-    { len: outerW, x: 0, y: -outerH / 2 + 0.12, rot: [0, 0, Math.PI / 2], mat: tubeMatA },
-    { len: outerH, x: -outerW / 2 + 0.12, y: 0, rot: [0, 0, 0], mat: tubeMatB },
-    { len: outerH, x: outerW / 2 - 0.12, y: 0, rot: [0, 0, 0], mat: tubeMatB },
+    { len: tubeSpanW, x: 0, y: tubeSpanH / 2, rot: [0, 0, Math.PI / 2], mat: tubeMatA },
+    { len: tubeSpanW, x: 0, y: -tubeSpanH / 2, rot: [0, 0, Math.PI / 2], mat: tubeMatA },
+    { len: tubeSpanH, x: -tubeSpanW / 2, y: 0, rot: [0, 0, 0], mat: tubeMatB },
+    { len: tubeSpanH, x: tubeSpanW / 2, y: 0, rot: [0, 0, 0], mat: tubeMatB },
   ];
   for (const t of tubeDefs) {
     const tube = materialMesh(gl, new Geometry(gl, cylinder(tubeR, tubeR, t.len, 12)), t.mat);
