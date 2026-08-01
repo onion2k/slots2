@@ -461,14 +461,10 @@ insetObserver.observe(document.querySelector('.panel-right'));
 window.addEventListener('resize', trackInsets);
 trackInsets();
 
-const boot = document.getElementById('boot');
-document.getElementById('btn-boot').addEventListener('click', () => {
-  audio.resume();
-  audio.feature();
-  boot.classList.add('fading');
-  setTimeout(() => { boot.hidden = true; }, 520);
-  stage.matrix.show('READY TO PLAY', { color: PALETTE.green, mode: 'flash', hold: 1.6, border: 'party', priority: 2 });
-});
+// Browsers block WebAudio until a user gesture; with no boot screen to click
+// through, unlock it on whatever gesture happens first.
+window.addEventListener('pointerdown', () => audio.resume(), { once: true });
+window.addEventListener('keydown', () => audio.resume(), { once: true });
 
 let last = performance.now();
 let syncAccum = 0;
