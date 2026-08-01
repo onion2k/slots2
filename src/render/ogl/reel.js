@@ -1,12 +1,12 @@
 /**
  * One reel: a large 3D drum with every symbol of its strip modelled around the
  * circumference. Rotation about X is the single source of truth - the strip
- * index showing in the centre row is always `rotation.x / STEP`.
+ * index showing in the centre row is always `angle / step`.
  */
 
-import * as THREE from 'three';
-import { REEL_STRIPS } from '../game/symbols.js';
-import { createSymbolMesh } from './symbols3d.js';
+import { Transform, Mesh, Geometry } from 'ogl';
+import { REEL_STRIPS } from '../../game/symbols.js';
+import { cylinder, torus, roundedBox, plane } from './geometry.js';
 
 export const CELL_HEIGHT = 0.84;
 export const REEL_WIDTH = 1.12;
@@ -15,31 +15,15 @@ const TWO_PI = Math.PI * 2;
 
 // Every reel shares these: 160 tiles once cost 160 materials and 160 geometries
 // for what is the same dark quad repeated.
-let sharedMaterials = null;
-function drumMaterials() {
-  if (!sharedMaterials) {
-    sharedMaterials = {
-      body: new THREE.MeshStandardMaterial({ color: 0x14141c, metalness: 0.55, roughness: 0.55 }),
-      rim: new THREE.MeshStandardMaterial({
-        color: 0xb9c4d6, emissive: 0x0a2740, emissiveIntensity: 0.5, metalness: 0.9, roughness: 0.42,
-      }),
-      spoke: new THREE.MeshStandardMaterial({ color: 0x2a3040, metalness: 0.8, roughness: 0.4 }),
-      tile: new THREE.MeshStandardMaterial({ color: 0x0b0b13, metalness: 0.3, roughness: 0.75 }),
+let sharedGeo = null;
+function sharedGeometry(gl) {
+  if (!sharedGeo) {
+    sharedGeo = {
+      spoke: new Geometry(gl, roundedBox(REEL_WIDTH * 0.9, 0.05, 0.05, 0.02, 1, { size: 0.008, thickness: 0.008, segments: 1 })),
+      tile: new Geometry(gl, plane(REEL_WIDTH * 0.9, CELL_HEIGHT * 0.94)),
     };
   }
-  return sharedMaterials;
-}
-
-let sharedSpoke = null;
-function sharedSpokeGeometry() {
-  if (!sharedSpoke) sharedSpoke = new THREE.BoxGeometry(REEL_WIDTH * 0.9, 0.05, 0.05);
-  return sharedSpoke;
-}
-
-let sharedTile = null;
-function sharedTileGeometry() {
-  if (!sharedTile) sharedTile = new THREE.PlaneGeometry(REEL_WIDTH * 0.9, CELL_HEIGHT * 0.94);
-  return sharedTile;
+  return sharedGeo;
 }
 
 /** Ease with a small backswing so the drum settles like a real one. */
@@ -53,7 +37,14 @@ function easeInOut(t) {
 }
 
 export class Reel {
-  constructor(index) {
+  /**
+   * @param {WebGLRenderingContext} gl
+   * @param {number} index
+   * @param {{ material: Function, createSymbol: Function }} factories - the
+   *   shared material cache and symbol factory built once by the stage.
+   */
+  constructor(gl, index, { material, createSymbol }) {
+    this.gl = gl;
     this.index = index;
     this.strip = REEL_STRIPS[index];
     this.length = this.strip.length;
@@ -62,76 +53,81 @@ export class Reel {
     // Three rows span +/-1.5 cells; the margin covers the bevelled window edge.
     this.visibleArc = this.step * 3.5;
 
-    this.group = new THREE.Group();
-    this.drum = new THREE.Group();
-    this.group.add(this.drum);
+    this.group = new Transform();
+    this.drum = new Transform();
+    this.drum.setParent(this.group);
     this.angle = 0;
     this.drum.rotation.x = 0;
 
-    this._buildDrumBody();
-    this._buildSymbols();
+    this._buildDrumBody(material);
+    this._buildSymbols(material, createSymbol);
 
     this.spinning = false;
     this.stop = 0;
     this._anim = null;
   }
 
-  _buildDrumBody() {
-    const body = new THREE.Mesh(
-      new THREE.CylinderGeometry(this.radius - 0.02, this.radius - 0.02, REEL_WIDTH * 0.86, 48, 1, false),
-      drumMaterials().body,
-    );
+  _buildDrumBody(material) {
+    const gl = this.gl;
+    const bodyGeo = new Geometry(gl, cylinder(this.radius - 0.02, this.radius - 0.02, REEL_WIDTH * 0.86, 48));
+    const body = new Mesh(gl, {
+      geometry: bodyGeo,
+      program: material({ color: 0x14141c, emissive: 0x000000, emissiveIntensity: 0, metalness: 0.55, roughness: 0.55, opacity: 1 }),
+    });
     body.rotation.z = Math.PI / 2;
-    this.drum.add(body);
+    body.setParent(this.drum);
 
+    const rimGeo = new Geometry(gl, torus(this.radius + 0.01, 0.035, 8, 56));
+    const rimMat = material({ color: 0xb9c4d6, emissive: 0x0a2740, emissiveIntensity: 0.5, metalness: 0.9, roughness: 0.42, opacity: 1 });
     for (const sign of [-1, 1]) {
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(this.radius + 0.01, 0.035, 8, 56), drumMaterials().rim);
+      const rim = new Mesh(gl, { geometry: rimGeo, program: rimMat });
       rim.position.x = sign * REEL_WIDTH * 0.44;
       rim.rotation.y = Math.PI / 2;
-      this.drum.add(rim);
+      rim.setParent(this.drum);
     }
 
     // Spokes make the drum read as a wheel when it is spinning fast.
-    const spokeGeo = sharedSpokeGeometry();
+    const { spoke: spokeGeo } = sharedGeometry(gl);
+    const spokeMat = material({ color: 0x2a3040, emissive: 0x000000, emissiveIntensity: 0, metalness: 0.8, roughness: 0.4, opacity: 1 });
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * TWO_PI;
-      const spoke = new THREE.Mesh(spokeGeo, drumMaterials().spoke);
+      const spoke = new Mesh(gl, { geometry: spokeGeo, program: spokeMat });
       spoke.position.set(0, Math.sin(a) * (this.radius - 0.05), Math.cos(a) * (this.radius - 0.05));
       spoke.rotation.x = -a;
-      this.drum.add(spoke);
+      spoke.setParent(this.drum);
     }
   }
 
   /**
-   * One group per strip position holding the symbol and its backing tile, so a
+   * One node per strip position holding the symbol and its backing tile, so a
    * single `.visible` flag culls the whole cell. Only a handful of the 32 cells
    * face the camera at any moment; the rest sit behind the opaque drum body and
    * would otherwise still be submitted every frame.
    */
-  _buildSymbols() {
+  _buildSymbols(material, createSymbol) {
+    const gl = this.gl;
     this.symbolMeshes = [];
     this.cells = [];
     const mountRadius = this.radius + 0.16;
-    const tileGeo = sharedTileGeometry();
+    const { tile: tileGeo } = sharedGeometry(gl);
+    const tileMat = material({ color: 0x0b0b13, emissive: 0x000000, emissiveIntensity: 0, metalness: 0.3, roughness: 0.75, opacity: 1 });
 
     for (let i = 0; i < this.length; i++) {
       const a = i * this.step;
-      const cell = new THREE.Group();
+      const cell = new Transform();
+      cell.setParent(this.drum);
 
-      const mesh = createSymbolMesh(this.strip[i]);
-      mesh.position.set(0, Math.sin(a) * mountRadius, Math.cos(a) * mountRadius);
-      mesh.rotation.x = -a;
-      mesh.userData.stripIndex = i;
-      cell.add(mesh);
-      this.symbolMeshes.push(mesh);
+      const symbol = createSymbol(this.strip[i], cell);
+      symbol.position.set(0, Math.sin(a) * mountRadius, Math.cos(a) * mountRadius);
+      symbol.rotation.x = -a;
+      symbol.stripIndex = i;
+      this.symbolMeshes.push(symbol);
 
-      // A dark backing tile behind each symbol so the drum reads as segmented.
-      const tile = new THREE.Mesh(tileGeo, drumMaterials().tile);
+      const tile = new Mesh(gl, { geometry: tileGeo, program: tileMat });
       tile.position.set(0, Math.sin(a) * (this.radius + 0.005), Math.cos(a) * (this.radius + 0.005));
       tile.rotation.x = -a;
-      cell.add(tile);
+      tile.setParent(cell);
 
-      this.drum.add(cell);
       this.cells.push(cell);
     }
     this._cullCells();
@@ -152,7 +148,7 @@ export class Reel {
     return this.stop + (1 - row);
   }
 
-  /** The mesh currently occupying a row, for win highlighting. */
+  /** The symbol Transform currently occupying a row, for win highlighting. */
   meshAtRow(row) {
     const i = ((this.indexAtRow(row) % this.length) + this.length) % this.length;
     return this.symbolMeshes[i];

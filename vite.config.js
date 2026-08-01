@@ -1,10 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { gzipSync, brotliCompressSync, constants } from 'node:zlib';
 import { defineConfig } from 'vite';
-
-const require = createRequire(import.meta.url);
 
 /**
  * Emit .gz and .br next to every text asset.
@@ -46,25 +43,7 @@ function precompress() {
 
 export default defineConfig({
   plugins: [precompress()],
-  resolve: {
-    // three's package entry is a prebundled single file; its `src` entry is the
-    // same code as a real module graph, which shakes slightly better and lets
-    // the bundle analyser attribute bytes per subsystem. Exact match only, so
-    // `three/addons/*` still resolves normally.
-    alias: [{ find: /^three$/, replacement: require.resolve('three/src/Three.js') }],
-  },
   build: {
     target: 'esnext',
-    // three barely changes between deploys while the game code changes often, so
-    // splitting it out means shipping a game fix does not invalidate ~500 kB of
-    // already-cached vendor code.
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (id.includes('/three/')) return 'three';
-          return undefined;
-        },
-      },
-    },
   },
 });

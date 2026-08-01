@@ -1,30 +1,48 @@
 /**
  * The marquee dot matrix display.
  *
- * It is a particle system: one THREE.Points vertex per dot, drawn with a
- * circular point sprite and additive blending so lit dots feed the bloom pass.
- * Dots ease towards their target colour, which gives the phosphor smear a real
- * LED matrix has.
+ * It is a particle system: one point per dot, drawn with a circular point
+ * sprite and additive blending so lit dots feed the bloom pass. Dots ease
+ * towards their target colour, which gives the phosphor smear a real LED
+ * matrix has.
  */
 
-import * as THREE from 'three';
-import { glyph, GLYPH_WIDTH, GLYPH_HEIGHT, GLYPH_SPACING, textWidth } from './font5x7.js';
+import { Transform, Mesh, Geometry, Program } from 'ogl';
+import { glyph, GLYPH_WIDTH, GLYPH_HEIGHT, GLYPH_SPACING, textWidth } from '../font5x7.js';
+import { box } from './geometry.js';
 
+// Point sprites have no mipmapping: as a dot's true projected size shrinks
+// with distance, its circular cutout (drawn via `discard`, not primitive
+// coverage) shrinks with it, and the dot lattice starts to alias against the
+// screen's pixel grid - a Moire crosshatch right across the marquee. Flooring
+// gl_PointSize stops it ever getting that small; vFade dims the oversized dot
+// back down by its area ratio so the marquee doesn't flare bright as it recedes.
 const VERT = /* glsl */ `
+  attribute vec3 position;
+  attribute vec3 aColor;
+  uniform mat4 modelViewMatrix;
+  uniform mat4 projectionMatrix;
   uniform float uSize;
   uniform float uScale;
-  attribute vec3 aColor;
+  uniform float uMinPx;
   varying vec3 vColor;
+  varying float vFade;
   void main() {
     vColor = aColor;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = uSize * (uScale / -mv.z);
+    float trueSize = uSize * (uScale / -mv.z);
+    float size = max(trueSize, uMinPx);
+    float shrink = clamp(trueSize / uMinPx, 0.0, 1.0);
+    vFade = shrink * shrink;
+    gl_PointSize = size;
     gl_Position = projectionMatrix * mv;
   }
 `;
 
 const FRAG = /* glsl */ `
+  precision highp float;
   varying vec3 vColor;
+  varying float vFade;
   void main() {
     vec2 uv = gl_PointCoord - 0.5;
     float d = length(uv);
@@ -32,7 +50,7 @@ const FRAG = /* glsl */ `
     float edge = smoothstep(0.5, 0.16, d);
     float core = smoothstep(0.32, 0.0, d);
     vec3 c = vColor * (0.5 + core * 1.1);
-    gl_FragColor = vec4(c * edge, edge);
+    gl_FragColor = vec4(c * edge * vFade, edge * vFade);
   }
 `;
 
@@ -50,7 +68,8 @@ const OFF = [0.055, 0.012, 0.006];
 
 export class DotMatrix {
   /** `dotSize` is a dot diameter in world units, not pixels. */
-  constructor({ width = 96, height = 16, spacing = 0.075, dotSize = spacing * 0.82 } = {}) {
+  constructor(gl, panelMaterial, { width = 96, height = 16, spacing = 0.075, dotSize = spacing * 0.82 } = {}) {
+    this.gl = gl;
     this.width = width;
     this.height = height;
     this.spacing = spacing;
@@ -69,34 +88,32 @@ export class DotMatrix {
       }
     }
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('aColor', new THREE.BufferAttribute(this.colors, 3));
-
-    this.material = new THREE.ShaderMaterial({
-      uniforms: {
-        uSize: { value: dotSize },
-        uScale: { value: 400 },
-      },
-      vertexShader: VERT,
-      fragmentShader: FRAG,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
+    const geometry = new Geometry(gl, {
+      position: { size: 3, data: positions },
+      aColor: { size: 3, data: this.colors },
     });
 
-    this.points = new THREE.Points(geo, this.material);
+    this.program = new Program(gl, {
+      vertex: VERT,
+      fragment: FRAG,
+      // Floor in physical pixels, so it holds regardless of devicePixelRatio.
+      uniforms: { uSize: { value: dotSize }, uScale: { value: 400 }, uMinPx: { value: 3.5 } },
+      transparent: true,
+      depthWrite: false,
+      cullFace: false,
+    });
+    this.program.setBlendFunc(gl.SRC_ALPHA, gl.ONE);
+
+    this.points = new Mesh(gl, { geometry, program: this.program, mode: gl.POINTS });
     this.points.frustumCulled = false;
 
-    this.group = new THREE.Group();
+    this.group = new Transform();
     const panelW = width * spacing + 0.34;
     const panelH = height * spacing + 0.3;
-    const panel = new THREE.Mesh(
-      new THREE.BoxGeometry(panelW, panelH, 0.16),
-      new THREE.MeshStandardMaterial({ color: 0x05050a, metalness: 0.4, roughness: 0.85 }),
-    );
+    const panel = new Mesh(gl, { geometry: new Geometry(gl, box(panelW, panelH, 0.16)), program: panelMaterial });
     panel.position.z = -0.12;
-    this.group.add(panel, this.points);
+    panel.setParent(this.group);
+    this.points.setParent(this.group);
 
     this.time = 0;
     this.queue = [];
@@ -114,9 +131,9 @@ export class DotMatrix {
    * the drawing buffer height.
    */
   resize(renderer, camera) {
-    const h = renderer.domElement.height;
-    const halfFov = THREE.MathUtils.degToRad(camera.fov) * 0.5;
-    this.material.uniforms.uScale.value = (h * 0.5) / Math.tan(halfFov);
+    const h = renderer.gl.drawingBufferHeight;
+    const halfFov = (camera.fov * Math.PI) / 360;
+    this.program.uniforms.uScale.value = (h * 0.5) / Math.tan(halfFov);
   }
 
   // ---- drawing primitives -------------------------------------------------

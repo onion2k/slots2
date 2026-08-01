@@ -8,7 +8,7 @@
 import './style.css';
 
 import { Stage } from './render/stage.js';
-import { PALETTE } from './render/dotmatrix.js';
+import { PALETTE } from './render/ogl/dotmatrix.js';
 import { SlotMachine } from './game/engine.js';
 import { newGameNumber, formatGameNumber } from './game/rng.js';
 import { SYMBOLS, SYM, STAKE_OPTIONS, LINE_OPTIONS, REEL_COUNT, ROW_COUNT } from './game/symbols.js';
