@@ -50,7 +50,7 @@ export class Stage {
 
     this.scene = new Transform();
 
-    this.camera = new Camera(this.gl, { fov: 42, near: 0.1, far: 100 });
+    this.camera = new Camera(this.gl, { fov: 42, near: 0.1, far: 125 });
     // Distance and vertical offset are solved in resize() from the viewport.
     this.cameraBaseY = CABINET_CENTRE_Y;
     this._bottomInset = 0;
