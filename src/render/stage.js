@@ -34,6 +34,39 @@ const SPOT = {
   distance: 40, angle: 0.7, penumbra: 0.6, decay: 1.5,
 };
 
+// Attract camera. Every shot is an offset from the framing resize() solves, not
+// an absolute position, so the tour survives any viewport or HUD inset: yaw and
+// pitch orbit the cabinet centre, dolly scales the fitted distance, and targetY
+// slides what the camera aims at. All-zero (dolly 1) is the standard view, so
+// the move home is the same interpolation as any other shot.
+const CAMERA_HOME = { yaw: 0, pitch: 0, dolly: 1, targetY: 0 };
+const CAMERA_KEYS = Object.keys(CAMERA_HOME);
+// `move` is the glide into the shot, `hold` how long it sits there. Both are
+// generous - this is scenery, not a camera move the player is waiting on.
+const ATTRACT_SHOTS = [
+  // Off to the left and low, looking up into the marquee.
+  { yaw: -0.34, pitch: -0.13, dolly: 0.94, targetY: 1.6, move: 7, hold: 2.5 },
+  // Pushed in on the reel window, angled enough to show the drums are round.
+  // Aimed a little high: the HUD's bottom inset already lifts the machine in
+  // frame, so a push-in that aims at the centre loses the marquee off the top.
+  { yaw: 0.31, pitch: 0.03, dolly: 0.82, targetY: 0.7, move: 6.5, hold: 3 },
+  // High and wide: the whole machine standing in its pool of light.
+  { yaw: 0.13, pitch: 0.27, dolly: 1.08, targetY: -0.5, move: 6, hold: 2.5 },
+  // Back to the left and looking down over the button deck.
+  { yaw: -0.28, pitch: 0.2, dolly: 0.86, targetY: -1.1, move: 6.5, hold: 2.5 },
+];
+// resize() fits the cabinet with only FIT_MARGIN to spare, so any push-in crops
+// it. That is the point of a close-up, but how much can be lost before it reads
+// as a mistake depends on which axis is binding: a landscape viewport has slack
+// at the sides to eat into, a portrait one has the machine already filling the
+// width. Shots ask for a dolly and this floor decides how much of it they get.
+const MIN_DOLLY_LANDSCAPE = 0.82;
+const MIN_DOLLY_PORTRAIT = 0.93;
+// The player is waiting on this one, so it is quick without being a cut.
+const ATTRACT_RETURN = 1.1;
+
+const smoothstep = (t) => t * t * (3 - 2 * t);
+
 export class Stage {
   constructor(canvas) {
     this.canvas = canvas;
@@ -61,8 +94,17 @@ export class Stage {
     this.cameraBaseY = CABINET_CENTRE_Y;
     this._bottomInset = 0;
     this._topInset = 0;
-    this.camera.position.set(0, this.cameraBaseY, 13.2);
+    this._fitDistance = 13.2;
+    this.camera.position.set(0, this.cameraBaseY, this._fitDistance);
     this.cameraTarget = new Vec3(0, CABINET_CENTRE_Y, 0);
+
+    // Where the camera is now, and the shot it is gliding towards. `mix` is how
+    // far the tour has taken over, and fades out the standing idle drift so the
+    // two motions never fight each other.
+    this.attract = false;
+    this._view = { ...CAMERA_HOME, mix: 0 };
+    this._shot = -1;
+    this._startMove(CAMERA_HOME, 1);
 
     // No environment map. RoomEnvironment plus PMREMGenerator cost real bundle
     // weight and a startup render, and its contribution here was already dialled
@@ -262,6 +304,48 @@ export class Stage {
     this.neonPulse = Math.max(this.neonPulse, amount);
   }
 
+  /**
+   * Attract mode: an unattended machine slowly tours itself. Turning it off
+   * glides back to the standard view rather than cutting, so a player who has
+   * just pressed spin sees the camera settle as the reels get going.
+   */
+  setAttract(on) {
+    if (on === this.attract) return;
+    this.attract = on;
+    if (on) {
+      this._shot = 0;
+      this._startMove(ATTRACT_SHOTS[0], ATTRACT_SHOTS[0].move);
+    } else {
+      this._shot = -1;
+      this._startMove(CAMERA_HOME, ATTRACT_RETURN);
+    }
+  }
+
+  /** Glide from wherever the camera is now to `goal` over `duration` seconds. */
+  _startMove(goal, duration) {
+    this._moveFrom = { ...this._view };
+    this._moveGoal = goal;
+    this._moveDur = Math.max(0.001, duration);
+    this._moveT = 0;
+  }
+
+  _updateTour(dt) {
+    this._moveT += dt;
+    const k = smoothstep(Math.min(1, this._moveT / this._moveDur));
+    for (const key of CAMERA_KEYS) {
+      this._view[key] = this._moveFrom[key] + (this._moveGoal[key] - this._moveFrom[key]) * k;
+    }
+    const mixGoal = this.attract ? 1 : 0;
+    this._view.mix = this._moveFrom.mix + (mixGoal - this._moveFrom.mix) * k;
+
+    if (!this.attract) return;
+    // Held long enough - move on to the next angle.
+    if (this._moveT >= this._moveDur + ATTRACT_SHOTS[this._shot].hold) {
+      this._shot = (this._shot + 1) % ATTRACT_SHOTS.length;
+      this._startMove(ATTRACT_SHOTS[this._shot], ATTRACT_SHOTS[this._shot].move);
+    }
+  }
+
   /** Pixels of the viewport covered by HUD furniture at each edge. */
   setInsets(top, bottom) {
     if (top === this._topInset && bottom === this._bottomInset) return;
@@ -287,8 +371,10 @@ export class Stage {
     const aspect = w / h;
     const vFov = (this.camera.fov * Math.PI) / 180;
     const tanV = Math.tan(vFov / 2);
-    const width = aspect < 1.1 ? CABINET_CORE_WIDTH : CABINET_WIDTH;
+    const narrow = aspect < 1.1;
+    const width = narrow ? CABINET_CORE_WIDTH : CABINET_WIDTH;
     const tanH = tanV * aspect;
+    this._minDolly = narrow ? MIN_DOLLY_PORTRAIT : MIN_DOLLY_LANDSCAPE;
 
     // The cabinet has to fit the band the HUD leaves free, not the whole
     // viewport - otherwise the shift that clears the controls pushes the marquee
@@ -304,10 +390,12 @@ export class Stage {
       (CABINET_HEIGHT / free / 2) / tanV,
       (width / 2) / tanH,
     );
-    this.camera.position.z = distance * FIT_MARGIN;
+    // update() rebuilds the position from this every frame, so the tour orbits
+    // whatever framing the viewport currently calls for.
+    this._fitDistance = distance * FIT_MARGIN;
 
     // Then centre the machine within that band.
-    const visibleH = 2 * this.camera.position.z * tanV;
+    const visibleH = 2 * this._fitDistance * tanV;
     const shift = visibleH * ((this._bottomInset - topInset) / Math.max(h, 1)) * 0.5;
     this.cameraBaseY = CABINET_CENTRE_Y - shift;
     this.cameraTarget.y = this.cameraBaseY;
@@ -322,14 +410,26 @@ export class Stage {
     for (const reel of this.reels) reel.update(dt);
     this.matrix.update(dt);
 
-    // Idle camera drift plus impact shake.
+    // Attract tour first, then the standing idle drift and impact shake on top
+    // of wherever it has put the camera.
     this.shake = Math.max(0, this.shake - dt * 0.9);
-    const driftX = Math.sin(this.time * 0.23) * 0.32;
-    const driftY = Math.sin(this.time * 0.17 + 1.2) * 0.14;
+    this._updateTour(dt);
+
+    const view = this._view;
+    const still = 1 - view.mix;
+    const driftX = Math.sin(this.time * 0.23) * 0.32 * still;
+    const driftY = Math.sin(this.time * 0.17 + 1.2) * 0.14 * still;
     const shakeX = (Math.random() - 0.5) * this.shake;
     const shakeY = (Math.random() - 0.5) * this.shake;
-    this.camera.position.x = driftX + shakeX;
-    this.camera.position.y = this.cameraBaseY + driftY + shakeY;
+
+    const radius = this._fitDistance * Math.max(view.dolly, this._minDolly);
+    const cosPitch = Math.cos(view.pitch);
+    this.cameraTarget.set(0, this.cameraBaseY + view.targetY, 0);
+    this.camera.position.set(
+      radius * Math.sin(view.yaw) * cosPitch + driftX + shakeX,
+      this.cameraTarget.y + radius * Math.sin(view.pitch) + driftY + shakeY,
+      radius * Math.cos(view.yaw) * cosPitch,
+    );
     this.camera.lookAt(this.cameraTarget);
 
     // Neon breathing, boosted briefly by pulse().

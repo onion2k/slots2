@@ -51,7 +51,7 @@ supplied", you have hit trap #1.
 - `prototype/ogl/` — the working prototype. Copy from it liberally.
 - Open two browser tabs to compare: `http://localhost:5178/` (three version) and
   `http://localhost:5178/prototype.html` (OGL prototype).
-- Start the dev server with the preview tool, config name `neon-drums`. Do not
+- Start the dev server with the preview tool, config name `tiny-slots`. Do not
   run `npm run dev` in a terminal.
 
 ---
@@ -442,8 +442,8 @@ The game should now run end to end. Check in the browser:
 
 ```js
 // no errors, and:
-window.neonDrums.stage.reels.length          // 5
-window.neonDrums.stage.cabinet.buttons.length // 5
+window.tinySlots.stage.reels.length          // 5
+window.tinySlots.stage.cabinet.buttons.length // 5
 ```
 
 **Commit:** `Port: stage, lighting and picking to OGL`
@@ -515,7 +515,7 @@ Open the game and confirm each of these:
 Determinism spot check in the console:
 
 ```js
-const nd = window.neonDrums;
+const nd = window.tinySlots;
 nd.setForcedSeed(0x1F6, false); nd.playRound();
 // let it finish, then:
 nd.machine.outcome.stops    // must be [22, 21, 25, 25, 29]

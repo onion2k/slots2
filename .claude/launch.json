@@ -2,7 +2,7 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "neon-drums",
+      "name": "tiny-slots",
       "runtimeExecutable": "npm",
       "runtimeArgs": [
         "run",
@@ -15,7 +15,7 @@
       "port": 5178
     },
     {
-      "name": "neon-drums-dist",
+      "name": "tiny-slots-dist",
       "runtimeExecutable": "npm",
       "runtimeArgs": [
         "run",

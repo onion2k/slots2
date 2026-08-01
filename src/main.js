@@ -1,5 +1,5 @@
 /**
- * Neon Drums - orchestration.
+ * Tiny Slots - orchestration.
  *
  * Owns the round flow: take the bet, resolve the outcome from a game number,
  * drive the drums, run the nudge / hold / free-spin features and present wins.
@@ -438,7 +438,7 @@ function initialBoard() {
 }
 
 stage.matrix.setIdleMessages([
-  { text: 'Neon Drums', mode: 'rainbow', hold: 2.4, border: 'party' },
+  { text: 'Tiny Slots', mode: 'rainbow', hold: 2.4, border: 'party' },
   { text: 'Wild substitutes  -  3 scatters win free spins', mode: 'scroll', color: PALETTE.amber, speed: 34, border: 'chase' },
   { text: 'Press spin', mode: 'flash', color: PALETTE.green, hold: 1.8, border: 'chase' },
   { text: 'Every spin is decided by one game number  -  replay it to see the same result', mode: 'scroll', color: PALETTE.cyan, speed: 36, border: 'idle' },
@@ -465,6 +465,23 @@ trackInsets();
 window.addEventListener('pointerdown', () => audio.resume(), { once: true });
 window.addEventListener('keydown', () => audio.resume(), { once: true });
 
+// Attract mode: left alone at idle, the machine tours itself. Touching anything
+// at all - not just spin - counts as the player arriving, so the camera is
+// already coming home by the time they reach for a control. Capture phase so a
+// handler that stops propagation cannot leave the tour running.
+const ATTRACT_AFTER = 12000;
+let lastInputAt = performance.now();
+const noteInput = () => { lastInputAt = performance.now(); };
+window.addEventListener('pointerdown', noteInput, true);
+window.addEventListener('pointermove', noteInput, true);
+window.addEventListener('keydown', noteInput, true);
+window.addEventListener('wheel', noteInput, true);
+
+function updateAttract() {
+  const unattended = mode === 'idle' && autoLeft === 0 && !machine.inFreeSpins;
+  stage.setAttract(unattended && performance.now() - lastInputAt > ATTRACT_AFTER);
+}
+
 let last = performance.now();
 let syncAccum = 0;
 
@@ -473,6 +490,7 @@ function frame(now) {
   last = now;
 
   tickWaiters(dt);
+  updateAttract();
   stage.update(dt);
 
   syncAccum += dt;
@@ -487,7 +505,7 @@ requestAnimationFrame(frame);
 
 // Handy for poking at outcomes from the console. `tick` advances the game by
 // hand, which is useful when requestAnimationFrame is throttled.
-window.neonDrums = {
+window.tinySlots = {
   machine,
   stage,
   playRound,
@@ -496,6 +514,7 @@ window.neonDrums = {
   tick(seconds = 1, step = 1 / 60) {
     for (let t = 0; t < seconds; t += step) {
       tickWaiters(step);
+      updateAttract();
       stage.update(step);
     }
     syncUi();

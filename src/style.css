@@ -45,7 +45,10 @@ html, body {
     "features .        ."
     ".        .        ."
     "controls controls controls";
-  padding: 14px;
+  /* Shared with floating overlays, which are positioned against the padding
+     box and so have to reproduce this inset themselves. */
+  --hud-pad: 14px;
+  padding: var(--hud-pad);
   gap: 10px;
 }
 
@@ -130,6 +133,18 @@ html, body {
 
 .feature-nudge { border-left-color: var(--gold); }
 .feature-hold { border-left-color: var(--magenta); }
+
+/* Floating feature card: sits over the scene in the same spot the column would
+   have put it, but out of flow, so showing and hiding it moves nothing. Lifted
+   with a shadow and a gold glow since it no longer has the panel stack to sit
+   in. Clicks pass through to the reels underneath - nudging needs them. */
+.feature-float {
+  position: absolute;
+  top: var(--hud-pad);
+  left: var(--hud-pad);
+  z-index: 3;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55), 0 0 20px rgba(255, 196, 0, 0.18);
+}
 
 .feature-title {
   display: block;
@@ -457,7 +472,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 /* Below this the two bottom clusters no longer leave a usable gap over the
    cabinet's 3D button deck, so they merge into one centred bar instead. */
 @media (max-width: 1100px) {
-  .hud { padding: 10px; gap: 8px; }
+  .hud { --hud-pad: 10px; gap: 8px; }
   .hud-bottom {
     flex-wrap: wrap;
     justify-content: center;
@@ -496,7 +511,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
    HUD has to stay compact here - every pixel it takes is one the cabinet loses,
    and on a small portrait screen there is not much to go round. */
 @media (max-width: 520px) {
-  .hud { padding: 6px; gap: 5px; }
+  .hud { --hud-pad: 6px; gap: 5px; }
   .hud-bottom { gap: 5px; }
   .cluster { width: 100%; gap: 5px; }
   .cluster-row { width: 100%; gap: 5px; }
@@ -530,7 +545,7 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 /* Landscape phones: vertical space is the constraint, not horizontal, so the
    control bar flattens to a single row to give the cabinet the height back. */
 @media (max-height: 520px) {
-  .hud { padding: 6px; gap: 4px; }
+  .hud { --hud-pad: 6px; gap: 4px; }
   .hud-bottom { flex-wrap: wrap; gap: 6px; align-items: flex-end; }
   .cluster { flex-direction: row; align-items: flex-end; flex-wrap: wrap; width: auto; gap: 6px; }
   .cluster-right { align-items: flex-end; }

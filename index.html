@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
-    <title>Neon Drums — 3D Slots</title>
+    <title>Tiny Slots — 3D Slot Machine</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>🎰</text></svg>" />
   </head>
   <body>
@@ -16,16 +16,20 @@
           <span class="feature-value" id="f-free-value">0</span>
           <span class="feature-note">×3 on all line wins</span>
         </div>
-        <div class="feature feature-nudge" id="f-nudge" hidden>
-          <span class="feature-title">Nudges</span>
-          <span class="feature-value" id="f-nudge-value">0</span>
-          <span class="feature-note">Click a reel to nudge it down</span>
-        </div>
         <div class="feature feature-hold" id="f-hold" hidden>
           <span class="feature-title">Hold</span>
           <span class="feature-note">Pick reels to keep, then spin</span>
         </div>
       </aside>
+
+      <!-- Nudge offers come and go between spins, so this one floats over the
+           HUD instead of joining the feature column: appearing mid-game must
+           not reflow the other cards or re-frame the cabinet behind them. -->
+      <div class="feature feature-nudge feature-float" id="f-nudge" hidden>
+        <span class="feature-title">Nudges</span>
+        <span class="feature-value" id="f-nudge-value">0</span>
+        <span class="feature-note">Click a reel to nudge it down</span>
+      </div>
 
       <!-- Split into two clusters so the cabinet's own 3D button deck stays
            visible and clickable through the gap in the middle. -->

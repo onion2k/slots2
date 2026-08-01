@@ -1,4 +1,4 @@
-# Neon Drums
+# Tiny Slots
 
 A 3D slot machine that runs in the browser. Five reels are modelled as large
 rotating drums with every symbol of their strip built from real geometry, housed
@@ -227,7 +227,22 @@ Verified from 320×568 through 1600×900 including tablet portrait and landscape
 phone: no element overflows the viewport, and nothing overlaps the projected
 reel window at any size.
 
+### Attract mode
+
+Left idle for 12 seconds with nothing to touch it, the machine tours itself:
+four slow shots — low under the marquee, in on the drums, high and wide, down
+over the button deck — each glided into over ~6 seconds and held. Any input at
+all, or the round flow leaving idle, brings the camera home over 1.1 seconds.
+
+Shots are stored as offsets from the framing `resize()` solves (yaw, pitch, a
+multiplier on the fitted distance, and a vertical aim offset), never as absolute
+positions, so the tour is correct at every viewport and HUD inset. Since that
+framing leaves only `FIT_MARGIN` to spare, any push-in crops the cabinet; the
+push is floored per orientation (`MIN_DOLLY_LANDSCAPE` / `MIN_DOLLY_PORTRAIT`)
+because a landscape viewport has slack at the sides to eat into and a portrait
+one does not.
+
 ### Debug hook
 
-`window.neonDrums` exposes `machine`, `stage`, `mode`, `playRound()`,
+`window.tinySlots` exposes `machine`, `stage`, `mode`, `playRound()`,
 `setForcedSeed(n, playNow)` and `tick(seconds)` for stepping the game by hand.
