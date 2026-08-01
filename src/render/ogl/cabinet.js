@@ -6,7 +6,7 @@
 import { Transform, Mesh, Geometry, Program } from 'ogl';
 import { REEL_COUNT, ROW_COUNT } from '../../game/symbols.js';
 import { CELL_HEIGHT, REEL_WIDTH } from './reel.js';
-import { box, cylinder, sphere, roundedBox, torus, plane } from './geometry.js';
+import { box, cylinder, sphere, roundedBox, plane } from './geometry.js';
 import { standardVertex, standardFragment, materialUniforms } from './lighting.js';
 
 export const WINDOW_HALF_W = (REEL_COUNT * REEL_WIDTH) / 2;
@@ -70,7 +70,6 @@ export function buildCabinet({ gl, material, lightUniforms, drumRadius }) {
   const chrome = material({ color: 0xb2bccc, emissive: 0x000000, emissiveIntensity: 0, metalness: 0.9, roughness: 0.42, opacity: 1 });
   const darkMetal = material({ color: 0x171a24, emissive: 0x000000, emissiveIntensity: 0, metalness: 0.75, roughness: 0.42, opacity: 1 });
   const shell = material({ color: 0x2a1040, emissive: 0x000000, emissiveIntensity: 0, metalness: 0.5, roughness: 0.38, opacity: 1 });
-  const grilleMaterial = darkMetal;
 
   const bezelZ = 0.62;
   const outerW = WINDOW_HALF_W * 2 + 1.7;
@@ -157,15 +156,6 @@ export function buildCabinet({ gl, material, lightUniforms, drumRadius }) {
   }
 
   // --- side wings ---------------------------------------------------------
-  const grilleRingGeo = [];
-  // radialSeg/tubularSeg well above the old 6/20: at 6 segments round the tube's
-  // cross-section, the per-vertex normal still interpolates correctly (winding
-  // checks out clean) but the specular highlight from the point lights changes
-  // direction in visible discrete steps around the ring - Mach banding that reads
-  // as a toothed/broken circle on this reflective a material. More segments
-  // narrows each step below the eye's sensitivity to it.
-  for (let r = 0; r < 5; r++) grilleRingGeo.push(new Geometry(gl, torus(0.06 + r * 0.05, 0.012, 14, 40)));
-
   for (const sign of [-1, 1]) {
     const wing = new Mesh(gl, { geometry: new Geometry(gl, roundedBox(0.55, outerH + 1.6, 2.6, 0.12)), program: shell });
     wing.position.set(sign * (outerW / 2 + 0.2), -0.3, bezelZ - 1.0);
@@ -176,16 +166,6 @@ export function buildCabinet({ gl, material, lightUniforms, drumRadius }) {
     strip.position.set(sign * (outerW / 2 + 0.2), -0.3, bezelZ + 0.35);
     strip.setParent(group);
     neonParts.push(strip);
-
-    // Speaker grille.
-    const grille = new Transform();
-    for (let r = 0; r < 5; r++) {
-      const ring = new Mesh(gl, { geometry: grilleRingGeo[r], program: grilleMaterial });
-      ring.setParent(grille);
-    }
-    grille.position.set(sign * (outerW / 2 + 0.2), outerH / 2 + 0.35, bezelZ + 0.3);
-    grille.rotation.y = sign * 0.1;
-    grille.setParent(group);
   }
 
   // --- marquee housing ----------------------------------------------------
