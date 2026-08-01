@@ -20,13 +20,81 @@ const audio = new Audio();
 const machine = new SlotMachine({ credits: 200, stakePerLine: 0.2, lines: 20 });
 
 /** Presentation mode, distinct from the rules engine's own state. */
-let mode = 'idle'; // idle | spinning | nudge | paying
+let mode = 'idle'; // idle | spinning | nudge | paying | attract
 let displayWin = 0;
 let forcedSeed = null;
 let autoLeft = 0;
 let skipRequested = false;
 let nudgeEndsAt = 0;
 let nudgeSkipped = false;
+let attractPhase = 0;
+
+// ---------------------------------------------------------------------------
+// attract mode
+// ---------------------------------------------------------------------------
+
+/** What a coin buys, whether it arrives via +100 credits or via Spin. */
+const CREDIT_TOP_UP = 100;
+/** A neutral starting board, seeded so the first frame is always the same. */
+const START_STOPS = [3, 11, 19, 7, 23];
+/** Deliberately unrelated speeds, so the drums never fall into step. */
+const ATTRACT_SPEEDS = [0.23, 0.31, 0.17, 0.27, 0.37];
+/** Reel lamps step round at this rate while the machine is idle-attracting. */
+const ATTRACT_CHASE_HZ = 4;
+
+const IDLE_MESSAGES = [
+  { text: 'Neon Drums', mode: 'rainbow', hold: 2.4, border: 'party' },
+  { text: 'Wild substitutes  -  3 scatters win free spins', mode: 'scroll', color: PALETTE.amber, speed: 34, border: 'chase' },
+  { text: 'Press spin', mode: 'flash', color: PALETTE.green, hold: 1.8, border: 'chase' },
+  { text: 'Every spin is decided by one game number  -  replay it to see the same result', mode: 'scroll', color: PALETTE.cyan, speed: 36, border: 'idle' },
+];
+
+// Too wide for the 96-dot matrix to hold still, so it scrolls.
+const ATTRACT_MESSAGES = [
+  { text: 'Add credits to start', mode: 'scroll', color: PALETTE.gold, speed: 30, border: 'party' },
+];
+
+function enterAttract() {
+  const banked = machine.collect();
+  mode = 'attract';
+  autoLeft = 0;
+  displayWin = 0;
+  attractPhase = 0;
+  setForcedSeed(null);
+
+  stage.clearHighlights();
+  stage.matrix.clearQueue();
+  stage.matrix.setIdleMessages(ATTRACT_MESSAGES);
+  // Announced over the top of the attract loop, which takes back over once the
+  // payout has been read out.
+  stage.matrix.show(`PAID ${banked.toFixed(2)}`, {
+    color: PALETTE.gold, mode: 'flash', hold: 2.0, border: 'party', priority: 2,
+  });
+
+  stage.reels.forEach((reel, i) => reel.spinFree(ATTRACT_SPEEDS[i]));
+  audio.bigWin();
+  syncUi();
+}
+
+/** Feed the machine and wake it up. Both ways in add the same credit. */
+function leaveAttract() {
+  machine.addCredits(CREDIT_TOP_UP);
+  mode = 'idle';
+
+  stage.matrix.clearQueue();
+  stage.matrix.setIdleMessages(IDLE_MESSAGES);
+  stage.matrix.show('CREDIT ADDED', { color: PALETTE.green, hold: 1.4, priority: 1 });
+
+  // Let the free-running drums decelerate onto the starting board rather than
+  // snapping; extraTurns 0 keeps it to the shortest way round from wherever
+  // each one happens to be.
+  stage.reels.forEach((reel, i) => reel.spinTo(START_STOPS[i], { duration: 0.7 + i * 0.12, extraTurns: 0 }));
+  machine.lastStops = START_STOPS.slice();
+
+  audio.win(2);
+  stage.pulse(0.8);
+  syncUi();
+}
 
 // ---------------------------------------------------------------------------
 // scheduling helpers, ticked from the render loop
@@ -69,6 +137,7 @@ const hud = new Hud({
   onStakeStep: (dir) => stepOption(STAKE_OPTIONS, machine.stakePerLine, dir, (v) => machine.setStake(v)),
   onLinesStep: (dir) => stepOption(LINE_OPTIONS, machine.lines, dir, (v) => machine.setLines(v)),
   onMaxBet: () => {
+    if (mode === 'attract') return;
     if (machine.setLines(LINE_OPTIONS[LINE_OPTIONS.length - 1])) {
       machine.setStake(STAKE_OPTIONS[STAKE_OPTIONS.length - 1]);
       audio.click();
@@ -76,6 +145,9 @@ const hud = new Hud({
     }
   },
   onAuto: () => {
+    // Arming autoplay against an empty machine would leave it primed to spend
+    // the credit the moment one arrives.
+    if (mode === 'attract') return;
     autoLeft = autoLeft > 0 ? 0 : 10;
     audio.click();
     if (autoLeft > 0 && mode === 'idle') playRound();
@@ -86,10 +158,22 @@ const hud = new Hud({
     hud.setMuted(audio.muted);
   },
   onAddCredit: () => {
-    machine.addCredits(100);
+    audio.resume();
+    // In attract mode this is one of the two ways to feed the machine, and
+    // leaveAttract does the crediting itself.
+    if (mode === 'attract') {
+      leaveAttract();
+      return;
+    }
+    machine.addCredits(CREDIT_TOP_UP);
     audio.win(2);
     stage.matrix.show('CREDIT ADDED', { color: PALETTE.green, hold: 1.4, priority: 1 });
     syncUi();
+  },
+  onCollect: () => {
+    audio.resume();
+    if (mode !== 'idle' || machine.inFreeSpins || machine.credits <= 0) return;
+    enterAttract();
   },
   onReplay: () => {
     const last = hud.history[0];
@@ -130,6 +214,12 @@ stage.onButton((name) => {
 function handleSpinPress() {
   audio.resume();
   audio.click();
+  // Spin is the other way to feed the machine: it wakes it up and credits it,
+  // but does not spend anything - the player still chooses when to play.
+  if (mode === 'attract') {
+    leaveAttract();
+    return;
+  }
   if (mode === 'nudge') {
     nudgeSkipped = true;
     return;
@@ -406,22 +496,38 @@ function paintHolds() {
 // ---------------------------------------------------------------------------
 
 function syncUi() {
+  const attract = mode === 'attract';
   const ui = {
     mode,
-    displayWin: mode === 'paying' ? displayWin : machine.lastWin,
-    spinEnabled: mode === 'idle' || mode === 'nudge' || mode === 'paying',
-    spinLabel: mode === 'nudge' ? 'Done' : mode === 'paying' ? 'Skip' : machine.inFreeSpins ? 'Free' : 'Spin',
+    // Collecting banks the lot, so the win meter starts clean rather than
+    // holding the last round's figure through the whole attract loop.
+    displayWin: attract ? 0 : mode === 'paying' ? displayWin : machine.lastWin,
+    spinEnabled: attract || mode === 'idle' || mode === 'nudge' || mode === 'paying',
+    spinLabel: attract ? 'Start'
+      : mode === 'nudge' ? 'Done'
+        : mode === 'paying' ? 'Skip'
+          : machine.inFreeSpins ? 'Free' : 'Spin',
+    collectEnabled: mode === 'idle' && !machine.inFreeSpins && machine.credits > 0,
     autoplay: autoLeft > 0,
     autoLeft,
   };
   hud.sync(machine, ui);
 
+  // Attract mode runs a lamp round the deck; otherwise the reel buttons only
+  // light for the feature that is actually asking for a pick.
+  const chase = attract ? Math.floor(attractPhase * ATTRACT_CHASE_HZ) % REEL_COUNT : -1;
   const canPickReel = mode === 'nudge' || (mode === 'idle' && machine.holdsAvailable);
   for (let i = 0; i < REEL_COUNT; i++) {
+    // The cap colour is eased towards its target every frame, so only the lamp
+    // actually on the chase gets the amber - handing every button amber at once
+    // washes the whole deck and the sequence stops reading.
+    const onChase = attract && i === chase;
     stage.setButton(`reel-${i}`, {
-      enabled: canPickReel,
-      lit: mode === 'nudge' ? true : machine.heldReels[i],
-      color: mode === 'nudge' ? 0xffc400 : machine.heldReels[i] ? 0xff2bd6 : 0x1f6feb,
+      // Lamps only glow on an enabled button, so attract keeps them live even
+      // though pressing one does nothing until the machine has credit.
+      enabled: attract || canPickReel,
+      lit: attract ? onChase : mode === 'nudge' ? true : machine.heldReels[i],
+      color: onChase || mode === 'nudge' ? 0xffc400 : machine.heldReels[i] ? 0xff2bd6 : 0x1f6feb,
     });
   }
 }
@@ -431,18 +537,11 @@ function syncUi() {
 // ---------------------------------------------------------------------------
 
 function initialBoard() {
-  // A neutral starting board, seeded so the first frame is always the same.
-  const start = [3, 11, 19, 7, 23];
-  stage.reels.forEach((reel, i) => reel.setStop(start[i]));
-  machine.lastStops = start.slice();
+  stage.reels.forEach((reel, i) => reel.setStop(START_STOPS[i]));
+  machine.lastStops = START_STOPS.slice();
 }
 
-stage.matrix.setIdleMessages([
-  { text: 'Neon Drums', mode: 'rainbow', hold: 2.4, border: 'party' },
-  { text: 'Wild substitutes  -  3 scatters win free spins', mode: 'scroll', color: PALETTE.amber, speed: 34, border: 'chase' },
-  { text: 'Press spin', mode: 'flash', color: PALETTE.green, hold: 1.8, border: 'chase' },
-  { text: 'Every spin is decided by one game number  -  replay it to see the same result', mode: 'scroll', color: PALETTE.cyan, speed: 36, border: 'idle' },
-]);
+stage.matrix.setIdleMessages(IDLE_MESSAGES);
 
 initialBoard();
 hud.setMuted(false);
@@ -474,6 +573,7 @@ function frame(now) {
 
   tickWaiters(dt);
   stage.update(dt);
+  if (mode === 'attract') attractPhase += dt;
 
   syncAccum += dt;
   if (syncAccum > 0.08) {
@@ -497,7 +597,10 @@ window.neonDrums = {
     for (let t = 0; t < seconds; t += step) {
       tickWaiters(step);
       stage.update(step);
+      if (mode === 'attract') attractPhase += step;
     }
     syncUi();
   },
+  collect: () => enterAttract(),
+  insertCredit: () => leaveAttract(),
 };

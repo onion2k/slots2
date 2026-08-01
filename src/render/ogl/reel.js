@@ -173,6 +173,16 @@ export class Reel {
     };
   }
 
+  /**
+   * Free-run the drum at a constant speed, with no target stop. Attract mode
+   * uses this; give each reel a different `turnsPerSecond` and they drift apart
+   * instead of turning as one block.
+   */
+  spinFree(turnsPerSecond) {
+    this.spinning = true;
+    this._anim = { kind: 'free', speed: turnsPerSecond * TWO_PI, elapsed: 0, delay: 0 };
+  }
+
   /** Move one symbol down - the nudge. */
   nudge(duration = 0.34) {
     const from = this.angle;
@@ -199,6 +209,14 @@ export class Reel {
   update(dt) {
     const anim = this._anim;
     if (!anim) return;
+
+    // Free-running: no target, no easing, so it never finishes on its own.
+    if (anim.kind === 'free') {
+      this.angle = (this.angle + anim.speed * dt) % TWO_PI;
+      this.drum.rotation.x = this.angle;
+      this._cullCells();
+      return;
+    }
 
     anim.elapsed += dt;
     const t = anim.elapsed - anim.delay;
