@@ -158,7 +158,13 @@ export function buildCabinet({ gl, material, lightUniforms, drumRadius }) {
 
   // --- side wings ---------------------------------------------------------
   const grilleRingGeo = [];
-  for (let r = 0; r < 5; r++) grilleRingGeo.push(new Geometry(gl, torus(0.06 + r * 0.05, 0.012, 6, 20)));
+  // radialSeg/tubularSeg well above the old 6/20: at 6 segments round the tube's
+  // cross-section, the per-vertex normal still interpolates correctly (winding
+  // checks out clean) but the specular highlight from the point lights changes
+  // direction in visible discrete steps around the ring - Mach banding that reads
+  // as a toothed/broken circle on this reflective a material. More segments
+  // narrows each step below the eye's sensitivity to it.
+  for (let r = 0; r < 5; r++) grilleRingGeo.push(new Geometry(gl, torus(0.06 + r * 0.05, 0.012, 14, 40)));
 
   for (const sign of [-1, 1]) {
     const wing = new Mesh(gl, { geometry: new Geometry(gl, roundedBox(0.55, outerH + 1.6, 2.6, 0.12)), program: shell });
