@@ -182,6 +182,24 @@ function partsFor(id, geo) {
           material: { color: 0xfff3c4, emissive: 0xffd54f, emissiveIntensity: 0.8, metalness: 0.9, roughness: 0.25, opacity: 1 },
         },
       ];
+
+    // A hex token with a domed centre. Deliberately not another star: the
+    // scatter already owns that silhouette, and the whole anticipation rests on
+    // the player telling the two apart at a glance on a moving drum.
+    case SYM.BONUS:
+      return [
+        {
+          // starOutline with equal radii is a plain regular polygon - six points
+          // here, so no new outline helper is needed.
+          geometry: geo('bonusHex', () => extrudePolygon(starOutline(3, 0.54, 0.54), 0.17, BEVEL)),
+          material: { color: def.color, emissive: def.glow, emissiveIntensity: 0.85, metalness: 0.88, roughness: 0.2, opacity: 1 },
+        },
+        {
+          geometry: geo('bonusDome', () => sphere(0.22, 18, 12)),
+          material: { color: 0xffe9a8, emissive: 0xffb300, emissiveIntensity: 1.1, metalness: 0.6, roughness: 0.15, opacity: 1 },
+          position: [0, 0, 0.1],
+        },
+      ];
     // Every id in SYM has a case above, so there is no default arm to fall to.
   }
 }

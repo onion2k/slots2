@@ -42,7 +42,10 @@ const SPOT = {
 // pitch orbit the cabinet centre, dolly scales the fitted distance, and targetY
 // slides what the camera aims at. All-zero (dolly 1) is the standard view, so
 // the move home is the same interpolation as any other shot.
-const CAMERA_HOME = { yaw: 0, pitch: 0, dolly: 1, targetY: 0 };
+// `floor` is how much of the per-orientation push-in limit applies, interpolated
+// like everything else so lifting it for a focus shot eases in rather than
+// popping the framing the instant the limit stops binding.
+const CAMERA_HOME = { yaw: 0, pitch: 0, dolly: 1, targetX: 0, targetY: 0, floor: 1 };
 const CAMERA_KEYS = Object.keys(CAMERA_HOME);
 // `move` is the glide into the shot, `hold` how long it sits there. Both are
 // generous - this is scenery, not a camera move the player is waiting on.
@@ -67,6 +70,24 @@ const MIN_DOLLY_LANDSCAPE = 0.82;
 const MIN_DOLLY_PORTRAIT = 0.93;
 // The player is waiting on this one, so it is quick without being a cut.
 const TOUR_RETURN = 1.1;
+
+/**
+ * The anticipation push-in, aimed at whichever reels are still turning - so
+ * `targetX` is filled in per call. `floor: 0` opts out of the push-in limit the
+ * tour lives under: cropping the cabinet is the entire point here.
+ */
+const FOCUS_SHOT = { yaw: 0.06, pitch: 0.03, targetY: 0.3, floor: 0 };
+// How far in the anticipation pushes. A landscape viewport frames the whole
+// cabinet with room to spare, so it can afford a real close-up; a portrait one
+// already fills the width with reels, and the same push turns into a macro shot
+// of two and a half of them.
+const FOCUS_DOLLY_LANDSCAPE = 0.6;
+const FOCUS_DOLLY_PORTRAIT = 0.82;
+const FOCUS_MOVE = 1.3;
+const FOCUS_RELEASE = 0.9;
+
+/** How fast the reels catch up with a change of time scale. */
+const REEL_SCALE_RATE = 3;
 
 const smoothstep = (t) => t * t * (3 - 2 * t);
 
@@ -105,9 +126,14 @@ export class Stage {
     // far the tour has taken over, and fades out the standing idle drift so the
     // two motions never fight each other.
     this.touring = false;
+    this.focused = false;
     this._view = { ...CAMERA_HOME, mix: 0 };
     this._shot = -1;
     this._startMove(CAMERA_HOME, 1);
+
+    // Reel-only time scale, eased so slow motion ramps in rather than snapping.
+    this._reelScale = 1;
+    this._reelScaleGoal = 1;
 
     // No environment map. RoomEnvironment plus PMREMGenerator cost real bundle
     // weight and a startup render, and its contribution here was already dialled
@@ -313,7 +339,9 @@ export class Stage {
    * spin sees the camera settle as the reels get going.
    */
   setTouring(on) {
-    if (on === this.touring) return;
+    // A focus owns the camera outright. The idle tour is scenery; an
+    // anticipation is the spin the player is actually watching.
+    if (this.focused || on === this.touring) return;
     this.touring = on;
     if (on) {
       this._shot = 0;
@@ -322,6 +350,46 @@ export class Stage {
       this._shot = -1;
       this._startMove(CAMERA_HOME, TOUR_RETURN);
     }
+  }
+
+  /**
+   * Push in on the reels from `fromIndex` rightwards - the ones still to land
+   * during an anticipation. Takes the camera off the tour for the duration.
+   */
+  focusReels(fromIndex) {
+    const first = Math.max(0, Math.min(REEL_COUNT - 1, fromIndex));
+    // Aimed at the middle of the reels still turning, not the middle of a
+    // machine whose left half has already stopped.
+    let sum = 0;
+    for (let i = first; i < REEL_COUNT; i++) sum += cellPosition(i, 1).x;
+
+    this.focused = true;
+    this.touring = false;
+    this._shot = -1;
+    // Pan in proportion to the push. A viewport that can only afford a gentle
+    // zoom cannot afford to swing sideways either - the machine would slide out
+    // of one edge of the frame and leave dead space at the other.
+    const aim = (1 - this._focusDolly) / (1 - FOCUS_DOLLY_LANDSCAPE);
+    this._startMove({
+      ...FOCUS_SHOT,
+      dolly: this._focusDolly,
+      targetX: (sum / (REEL_COUNT - first)) * aim,
+    }, FOCUS_MOVE);
+  }
+
+  /** Let the camera back out to the standard view after an anticipation. */
+  releaseFocus() {
+    if (!this.focused) return;
+    this.focused = false;
+    this._startMove(CAMERA_HOME, FOCUS_RELEASE);
+  }
+
+  /**
+   * Slow the drums without slowing the marquee or the camera - the reels stretch
+   * out while the message above them still reads at normal speed.
+   */
+  setReelTimeScale(scale) {
+    this._reelScaleGoal = scale;
   }
 
   /** Glide from wherever the camera is now to `goal` over `duration` seconds. */
@@ -336,7 +404,10 @@ export class Stage {
     this._moveT += dt;
     const k = smoothstep(Math.min(1, this._moveT / this._moveDur));
     for (const key of CAMERA_KEYS) {
-      this._view[key] = this._moveFrom[key] + (this._moveGoal[key] - this._moveFrom[key]) * k;
+      // A shot only lists what it changes; anything it leaves out returns to the
+      // standard view rather than holding the previous shot's value.
+      const goal = this._moveGoal[key] ?? CAMERA_HOME[key];
+      this._view[key] = this._moveFrom[key] + (goal - this._moveFrom[key]) * k;
     }
     const mixGoal = this.touring ? 1 : 0;
     this._view.mix = this._moveFrom.mix + (mixGoal - this._moveFrom.mix) * k;
@@ -378,6 +449,7 @@ export class Stage {
     const width = narrow ? CABINET_CORE_WIDTH : CABINET_WIDTH;
     const tanH = tanV * aspect;
     this._minDolly = narrow ? MIN_DOLLY_PORTRAIT : MIN_DOLLY_LANDSCAPE;
+    this._focusDolly = narrow ? FOCUS_DOLLY_PORTRAIT : FOCUS_DOLLY_LANDSCAPE;
 
     // The cabinet has to fit the band the HUD leaves free, not the whole
     // viewport - otherwise the shift that clears the controls pushes the marquee
@@ -410,7 +482,9 @@ export class Stage {
   update(dt) {
     this.time += dt;
 
-    for (const reel of this.reels) reel.update(dt);
+    this._reelScale += (this._reelScaleGoal - this._reelScale) * Math.min(1, dt * REEL_SCALE_RATE);
+    const reelDt = dt * this._reelScale;
+    for (const reel of this.reels) reel.update(reelDt);
     this.matrix.update(dt);
 
     // Attract tour first, then the standing idle drift and impact shake on top
@@ -425,11 +499,11 @@ export class Stage {
     const shakeX = (Math.random() - 0.5) * this.shake;
     const shakeY = (Math.random() - 0.5) * this.shake;
 
-    const radius = this._fitDistance * Math.max(view.dolly, this._minDolly);
+    const radius = this._fitDistance * Math.max(view.dolly, this._minDolly * view.floor);
     const cosPitch = Math.cos(view.pitch);
-    this.cameraTarget.set(0, this.cameraBaseY + view.targetY, 0);
+    this.cameraTarget.set(view.targetX, this.cameraBaseY + view.targetY, 0);
     this.camera.position.set(
-      radius * Math.sin(view.yaw) * cosPitch + driftX + shakeX,
+      this.cameraTarget.x + radius * Math.sin(view.yaw) * cosPitch + driftX + shakeX,
       this.cameraTarget.y + radius * Math.sin(view.pitch) + driftY + shakeY,
       radius * Math.cos(view.yaw) * cosPitch,
     );

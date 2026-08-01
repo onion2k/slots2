@@ -3,7 +3,7 @@
  * number panel that makes the deterministic RNG visible and replayable.
  */
 
-import { SYMBOLS, PAYTABLE, SYM } from '../game/symbols.js';
+import { SYMBOLS, PAYTABLE, SYM, BONUS_TRIGGER } from '../game/symbols.js';
 import { formatGameNumber, parseGameNumber } from '../game/rng.js';
 
 const $ = (id) => document.getElementById(id);
@@ -27,6 +27,7 @@ export class Hud {
       spin: $('btn-spin'),
       spinSub: $('btn-spin-sub'),
       collect: $('btn-collect'),
+      collectLabel: $('btn-collect').querySelector('.btn-collect-label'),
       collectSub: $('btn-collect-sub'),
       auto: $('btn-auto'),
       mute: $('btn-mute'),
@@ -121,6 +122,7 @@ export class Hud {
       values.className = 'pay-values';
       if (pays) values.textContent = pays.map((p) => `×${p}`).join(' / ');
       else if (def.id === SYM.SCATTER) values.textContent = '×2 / ×10 / ×50';
+      else if (def.id === SYM.BONUS) values.textContent = `${BONUS_TRIGGER}+ = FEATURE`;
       else values.textContent = '—';
 
       row.append(swatch, name, values);
@@ -143,8 +145,12 @@ export class Hud {
     this.el.spin.classList.toggle('stopping', ui.mode === 'spinning');
     this.el.spinLabel.textContent = ui.spinLabel ?? 'Spin';
 
-    this.el.collectSub.textContent = money(machine.credits);
+    // In the winner spinner this button stops the cycle rather than banking the
+    // meter, so it says so and shows the prize on offer instead of the credits.
+    this.el.collectLabel.textContent = ui.collectLabel ?? 'Collect';
+    this.el.collectSub.textContent = ui.collectArmed ? 'NOW' : money(machine.credits);
     this.el.collect.disabled = !ui.collectEnabled;
+    this.el.collect.classList.toggle('armed', !!ui.collectArmed);
 
     const betLocked = ui.mode !== 'idle' || machine.inFreeSpins;
     // Cached at construction: sync runs on a timer, and re-querying the DOM

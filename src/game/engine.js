@@ -9,7 +9,8 @@
 import { Rng } from './rng.js';
 import {
   REEL_COUNT, ROW_COUNT, PAYLINES, PAYTABLE, SCATTER_PAYS, SCATTER_FREE_SPINS,
-  FREE_SPIN_MULTIPLIER, SYM, symbolAt, stripLength,
+  FREE_SPIN_MULTIPLIER, BONUS_TRIGGER, BONUS_KINDS, BONUS_FREE_SPINS,
+  SPINNER_PRIZES, BIG_WIN_SYMBOLS, SYM, symbolAt, stripLength,
 } from './symbols.js';
 
 /** Strip indices visible on a reel, top row first, for a given stop position. */
@@ -30,10 +31,12 @@ export function buildWindow(stops) {
 /** Best paying combination on one line, honouring wild substitution. */
 function evaluateLine(symbols) {
   const candidates = new Set();
-  if (symbols[0] === SYM.SCATTER) return null;
+  // Scatter and bonus pay nothing on a line and never substitute, so neither can
+  // open a line or stand in as the symbol being matched.
+  if (symbols[0] === SYM.SCATTER || symbols[0] === SYM.BONUS) return null;
   candidates.add(symbols[0]);
   for (const s of symbols) {
-    if (s !== SYM.WILD && s !== SYM.SCATTER) {
+    if (s !== SYM.WILD && s !== SYM.SCATTER && s !== SYM.BONUS) {
       candidates.add(s);
       break;
     }
@@ -41,7 +44,7 @@ function evaluateLine(symbols) {
 
   let best = null;
   for (const target of candidates) {
-    if (target === SYM.SCATTER) continue;
+    if (target === SYM.SCATTER || target === SYM.BONUS) continue;
     let count = 0;
     for (const s of symbols) {
       if (s === target || s === SYM.WILD) count++;
@@ -80,13 +83,22 @@ export function evaluateWindow(window, stakePerLine, lines, freeSpin) {
     });
   }
 
+  // Scatters and bonus symbols both pay from anywhere on the window rather than
+  // along a line, so they come out of one sweep. Bonus pays nothing itself - it
+  // opens the bonus round instead.
   let scatterCount = 0;
   const scatterCells = [];
+  let bonusCount = 0;
+  const bonusCells = [];
   for (let reel = 0; reel < REEL_COUNT; reel++) {
     for (let row = 0; row < ROW_COUNT; row++) {
-      if (window[reel][row] === SYM.SCATTER) {
+      const sym = window[reel][row];
+      if (sym === SYM.SCATTER) {
         scatterCount++;
         scatterCells.push({ reel, row });
+      } else if (sym === SYM.BONUS) {
+        bonusCount++;
+        bonusCells.push({ reel, row });
       }
     }
   }
@@ -100,6 +112,8 @@ export function evaluateWindow(window, stakePerLine, lines, freeSpin) {
     scatterCount,
     scatterCells,
     scatterWin,
+    bonusCount,
+    bonusCells,
     freeSpinsAwarded,
     total: lineWin + scatterWin,
     multiplier,
@@ -126,13 +140,21 @@ export function resolveSpin({ gameNumber, stakePerLine, lines, freeSpin = false,
   const window = buildWindow(stops);
   const score = evaluateWindow(window, stakePerLine, lines, freeSpin);
 
+  // The bonus round comes off its own stream, so reweighting the kinds later
+  // cannot shift the nudge and hold draws for a game number already in the wild.
+  // Base game only, like every other feature offer here.
+  const bonus = !freeSpin && score.bonusCount >= BONUS_TRIGGER
+    ? drawBonus(rng.derive('bonus'), stakePerLine * lines)
+    : null;
+
   // Feature offers are drawn from their own streams and only apply to losing
-  // base-game spins, so they never dilute a paying result.
+  // base-game spins, so they never dilute a paying result. A bonus spin is
+  // already carrying a feature and does not get a second one on top.
   const featureRng = rng.derive('features');
   let nudges = 0;
   let holdOffer = false;
 
-  if (!freeSpin && score.total === 0 && score.freeSpinsAwarded === 0) {
+  if (!freeSpin && !bonus && score.total === 0 && score.freeSpinsAwarded === 0) {
     const roll = featureRng.float();
     if (roll < 0.04) nudges = 3;
     else if (roll < 0.10) nudges = 2;
@@ -151,7 +173,25 @@ export function resolveSpin({ gameNumber, stakePerLine, lines, freeSpin = false,
     score,
     nudges,
     holdOffer,
+    bonus,
   };
+}
+
+/**
+ * Pick the bonus game and everything it needs, up front. The player's stop in
+ * the winner spinner is the one thing the game number cannot predict; the wheel
+ * they are stopping is fixed here, so a replay offers the same prizes.
+ */
+function drawBonus(rng, totalStake) {
+  const kind = BONUS_KINDS[rng.int(BONUS_KINDS.length)];
+
+  if (kind === 'freeSpins') {
+    return { kind, freeSpins: BONUS_FREE_SPINS[rng.int(BONUS_FREE_SPINS.length)] };
+  }
+  if (kind === 'spinner') {
+    return { kind, prizes: SPINNER_PRIZES.map((m) => round2(m * totalStake)) };
+  }
+  return { kind, symbol: BIG_WIN_SYMBOLS[rng.int(BIG_WIN_SYMBOLS.length)] };
 }
 
 /** Re-score an outcome after the player has nudged reels. */
@@ -163,11 +203,42 @@ export function applyNudge(outcome, reel) {
   return { ...outcome, stops, window, score, nudged: true };
 }
 
+/**
+ * Re-score an outcome on a different set of stops. The big-win bonus lands a
+ * real board and lets it score itself, rather than inventing a payout that the
+ * reels would then have to be dressed up to justify.
+ */
+export function applyStops(outcome, stops) {
+  const next = stops.slice();
+  const window = buildWindow(next);
+  const score = evaluateWindow(window, outcome.stakePerLine, outcome.lines, outcome.freeSpin);
+  return { ...outcome, stops: next, window, score };
+}
+
+/**
+ * Stops that put `symbol` on the centre row of every reel - payline 1, which is
+ * always in play since lines run 1..n. Returns null if any strip lacks it.
+ */
+export function stopsForFiveOfAKind(symbol) {
+  const stops = [];
+  for (let reel = 0; reel < REEL_COUNT; reel++) {
+    // Row 1 of the window is the strip index equal to the stop itself.
+    let found = -1;
+    for (let i = 0; i < stripLength(reel); i++) {
+      if (symbolAt(reel, i) === symbol) { found = i; break; }
+    }
+    if (found < 0) return null;
+    stops.push(found);
+  }
+  return stops;
+}
+
 export const MACHINE_STATE = {
   IDLE: 'idle',
   SPINNING: 'spinning',
   NUDGING: 'nudging',
   HOLDING: 'holding',
+  BONUS: 'bonus',
   PAYING: 'paying',
 };
 
@@ -193,6 +264,9 @@ export class SlotMachine {
     this.freeSpinWinnings = 0;
     this.nudgesLeft = 0;
     this.nudgesUsed = 0;
+    // Banked by the bonus round and paid out with the rest of the spin, so the
+    // meter is only ever credited in one place.
+    this.bonusWin = 0;
     this.heldReels = new Array(REEL_COUNT).fill(false);
     this.holdsAvailable = false;
     this.consecutiveHolds = 0;
@@ -268,6 +342,7 @@ export class SlotMachine {
     this.holdsAvailable = false;
     this.nudgesLeft = 0;
     this.nudgesUsed = 0;
+    this.bonusWin = 0;
     return outcome;
   }
 
@@ -282,6 +357,10 @@ export class SlotMachine {
       this.nudgesLeft = outcome.nudges;
       this.state = MACHINE_STATE.NUDGING;
       return { kind: 'nudges', count: outcome.nudges };
+    }
+    if (outcome.bonus) {
+      this.state = MACHINE_STATE.BONUS;
+      return { kind: 'bonus', bonus: outcome.bonus };
     }
     return this.finishSpin();
   }
@@ -301,12 +380,62 @@ export class SlotMachine {
     return this.finishSpin();
   }
 
+  // ---- bonus round --------------------------------------------------------
+
+  /**
+   * Bank a bonus prize. Deliberately does not touch the meter: `finishSpin`
+   * credits the round once, so a prize and a line win on the same spin cannot
+   * pay the player twice or race each other onto the meter.
+   */
+  awardBonus(amount) {
+    if (this.state !== MACHINE_STATE.BONUS) return 0;
+    this.bonusWin = round2(this.bonusWin + amount);
+    return this.bonusWin;
+  }
+
+  /**
+   * Grant free spins outside the scatter path. The bonus only runs in the base
+   * game, so this is always a fresh set rather than a retrigger.
+   */
+  awardFreeSpins(count) {
+    if (this.state !== MACHINE_STATE.BONUS) return 0;
+    this._addFreeSpins(count, true);
+    return count;
+  }
+
+  /** Land the bonus on a different board - the big win spins to a real one. */
+  applyBonusStops(stops) {
+    if (this.state !== MACHINE_STATE.BONUS) return null;
+    this.outcome = applyStops(this.outcome, stops);
+    this.lastStops = this.outcome.stops.slice();
+    return this.outcome;
+  }
+
+  endBonus() {
+    if (this.state !== MACHINE_STATE.BONUS) return null;
+    return this.finishSpin();
+  }
+
+  _addFreeSpins(count, fresh) {
+    if (fresh) {
+      this.freeSpinWinnings = 0;
+      this.freeSpinTotal = count;
+    } else {
+      this.freeSpinTotal += count;
+    }
+    this.freeSpinsLeft += count;
+  }
+
   /** Award the win and set up whatever feature follows. */
   finishSpin() {
     const outcome = this.outcome;
     const score = outcome.score;
     this.state = MACHINE_STATE.PAYING;
-    this.lastWin = round2(score.total);
+    // A bonus prize rides along with whatever the board itself was worth, so the
+    // round pays out as one figure and the meter is credited once.
+    const bonusWin = this.bonusWin;
+    this.bonusWin = 0;
+    this.lastWin = round2(score.total + bonusWin);
 
     if (this.lastWin > 0) {
       this.credits = round2(this.credits + this.lastWin);
@@ -317,13 +446,7 @@ export class SlotMachine {
     let freeSpinsAdded = 0;
     if (score.freeSpinsAwarded > 0) {
       freeSpinsAdded = score.freeSpinsAwarded;
-      if (!this.inFreeSpins && !outcome.freeSpin) {
-        this.freeSpinWinnings = 0;
-        this.freeSpinTotal = freeSpinsAdded;
-      } else {
-        this.freeSpinTotal += freeSpinsAdded;
-      }
-      this.freeSpinsLeft += freeSpinsAdded;
+      this._addFreeSpins(freeSpinsAdded, !this.inFreeSpins && !outcome.freeSpin);
     }
 
     // Holds are only offered on a dead base spin, and never twice in a row more

@@ -16,6 +16,7 @@ export const SYM = {
   DIAMOND: 6,
   WILD: 7,
   SCATTER: 8,
+  BONUS: 9,
 };
 
 export const SYMBOLS = [
@@ -28,6 +29,10 @@ export const SYMBOLS = [
   { id: SYM.DIAMOND, key: 'DIAMOND', name: 'Diamond', color: 0x40e0ff, glow: 0x00566b },
   { id: SYM.WILD, key: 'WILD', name: 'Wild', color: 0xff00d4, glow: 0x6b0059 },
   { id: SYM.SCATTER, key: 'SCATTER', name: 'Scatter', color: 0xffe066, glow: 0x7a6000 },
+  // Hot orange, deliberately away from the scatter's gold: the two are the only
+  // symbols that pay nothing on a line, and confusing them mid-spin would gut
+  // the anticipation.
+  { id: SYM.BONUS, key: 'BONUS', name: 'Bonus', color: 0xff5a1f, glow: 0x7a1e00 },
 ];
 
 export const REEL_COUNT = 5;
@@ -36,16 +41,24 @@ export const ROW_COUNT = 3;
 /**
  * Per-reel strips. Wilds are absent from reel 1 and 5 and scatters are thinned
  * on the middle reels, which is what keeps the hit rate sane.
+ *
+ * Every strip is exactly 32 entries and must stay that way: a reel's drum radius
+ * is derived from its own strip length, so a longer strip would give one drum a
+ * different diameter inside a shroud sized for the others. The bonus symbol
+ * therefore replaces a low-value symbol on each strip rather than being added to
+ * it - one per reel, well clear of that strip's scatter so the two teases never
+ * run into each other.
  */
 const C = SYM.CHERRY, L = SYM.LEMON, G = SYM.GRAPE, B = SYM.BELL,
-  R = SYM.BAR, S7 = SYM.SEVEN, D = SYM.DIAMOND, W = SYM.WILD, SC = SYM.SCATTER;
+  R = SYM.BAR, S7 = SYM.SEVEN, D = SYM.DIAMOND, W = SYM.WILD, SC = SYM.SCATTER,
+  BO = SYM.BONUS;
 
 export const REEL_STRIPS = [
-  [C, L, B, G, S7, C, R, L, D, G, C, B, L, SC, G, R, C, S7, L, B, G, C, D, L, R, G, B, C, L, S7, G, R],
-  [L, G, C, B, R, S7, L, W, G, C, D, B, L, G, SC, R, C, S7, G, L, B, D, C, R, L, G, B, W, C, S7, L, G],
-  [G, C, R, L, B, D, G, S7, C, W, L, B, G, R, SC, C, L, D, G, B, S7, L, C, R, G, W, B, L, C, G, D, S7],
-  [B, L, G, C, S7, R, B, W, L, D, G, C, B, L, SC, S7, G, R, C, L, B, D, G, S7, C, W, L, R, B, G, C, L],
-  [R, C, L, B, G, D, S7, C, R, L, G, B, SC, C, S7, L, D, G, R, B, C, L, G, S7, C, B, L, R, G, D, C, S7],
+  [C, L, B, G, S7, C, R, L, D, G, C, B, L, SC, G, R, C, S7, L, B, G, C, D, L, R, G, B, C, BO, S7, G, R],
+  [L, G, BO, B, R, S7, L, W, G, C, D, B, L, G, SC, R, C, S7, G, L, B, D, C, R, L, G, B, W, C, S7, L, G],
+  [G, C, R, L, B, D, G, S7, C, W, L, B, G, R, SC, C, L, D, G, B, S7, L, C, R, G, W, B, BO, C, G, D, S7],
+  [B, L, G, BO, S7, R, B, W, L, D, G, C, B, L, SC, S7, G, R, C, L, B, D, G, S7, C, W, L, R, B, G, C, L],
+  [R, C, L, B, G, D, S7, C, R, L, G, B, SC, C, S7, L, D, G, R, B, C, L, G, S7, C, B, BO, R, G, D, C, S7],
 ];
 
 /** Line pays as a multiple of the per-line stake: [x3, x4, x5]. */
@@ -64,6 +77,51 @@ export const PAYTABLE = {
 export const SCATTER_PAYS = { 3: 2, 4: 10, 5: 50 };
 export const SCATTER_FREE_SPINS = { 3: 8, 4: 12, 5: 20 };
 export const FREE_SPIN_MULTIPLIER = 3;
+
+// ---------------------------------------------------------------------------
+// bonus round
+// ---------------------------------------------------------------------------
+
+/** Bonus symbols anywhere on the window; this many opens the bonus round. */
+export const BONUS_TRIGGER = 3;
+
+/**
+ * Which bonus game the round plays. Drawn from the game number, so replaying a
+ * number replays the same round - repeat an entry to weight it.
+ *
+ * The weights are a budget, not a preference. Putting a symbol that pays nothing
+ * on every strip costs the base game around six points of RTP, and the bonus is
+ * what hands them back - so the round has to average roughly eight times the
+ * total stake, and no more. The spinner is cheapest per round and the one the
+ * player actually plays, so it leads; the big win is the most expensive prize on
+ * the machine and is correspondingly the rarest way in.
+ */
+export const BONUS_KINDS = [
+  'spinner', 'spinner', 'spinner', 'spinner', 'spinner',
+  'freeSpins', 'freeSpins', 'freeSpins', 'freeSpins',
+  'bigWin',
+];
+
+/**
+ * Free spins the bonus can grant. Short next to the scatter's 8/12/20, because
+ * these are guaranteed rather than won: at the triple multiplier each one is
+ * worth a bit over twice the total stake.
+ */
+export const BONUS_FREE_SPINS = [3, 4];
+
+/**
+ * Winner-spinner prizes as multiples of the total stake, cheapest first. The
+ * player stops the cycle themselves, so this list is the only thing bounding the
+ * round: the top prize sets what perfect play is worth, not the average.
+ */
+export const SPINNER_PRIZES = [1, 2, 3, 4, 5, 6, 8];
+
+/**
+ * Big-win targets. Both are on all five strips, so five of a kind is actually
+ * reachable - wild is not, being absent from reels 1 and 5. Repeats weight the
+ * draw towards the seven; the diamond pays double and should stay a surprise.
+ */
+export const BIG_WIN_SYMBOLS = [SYM.SEVEN, SYM.SEVEN, SYM.SEVEN, SYM.DIAMOND];
 
 /** 20 paylines over the 5x3 window. Each entry is the row index per reel. */
 export const PAYLINES = [
