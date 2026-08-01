@@ -26,6 +26,8 @@ export class Hud {
       seedHistory: $('seed-history'),
       spin: $('btn-spin'),
       spinSub: $('btn-spin-sub'),
+      collect: $('btn-collect'),
+      collectSub: $('btn-collect-sub'),
       auto: $('btn-auto'),
       mute: $('btn-mute'),
       free: $('f-free'),
@@ -50,6 +52,7 @@ export class Hud {
 
   _wire() {
     this.el.spin.addEventListener('click', () => this.h.onSpin());
+    this.el.collect.addEventListener('click', () => this.h.onCollect());
     $('btn-max').addEventListener('click', () => this.h.onMaxBet());
     this.el.auto.addEventListener('click', () => this.h.onAuto());
     this.el.mute.addEventListener('click', () => this.h.onMute());
@@ -139,6 +142,9 @@ export class Hud {
     this.el.spin.classList.toggle('nudging', ui.mode === 'nudge');
     this.el.spin.classList.toggle('stopping', ui.mode === 'spinning');
     this.el.spinLabel.textContent = ui.spinLabel ?? 'Spin';
+
+    this.el.collectSub.textContent = money(machine.credits);
+    this.el.collect.disabled = !ui.collectEnabled;
 
     const betLocked = ui.mode !== 'idle' || machine.inFreeSpins;
     // Cached at construction: sync runs on a timer, and re-querying the DOM

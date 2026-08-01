@@ -377,6 +377,33 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
 .mini { padding: 4px 8px; font-size: 11px; flex: 1; }
 .wide { width: 120px; }
 
+.action-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* Gold rather than green: collecting cashes the meter out, it does not start
+   anything, and it sits close enough to Spin to be worth telling apart. */
+.btn-collect {
+  width: 104px;
+  height: 78px;
+  border-radius: 14px;
+  background: radial-gradient(circle at 50% 30%, #ffd76b, #d99b12 60%, #8f6200);
+  border: 2px solid rgba(255, 236, 180, 0.6);
+  box-shadow: 0 0 20px rgba(255, 196, 0, 0.4), inset 0 -6px 16px rgba(0, 0, 0, 0.35);
+  color: #2b1d00;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+}
+
+.btn-collect-label { font-size: 17px; font-weight: 800; letter-spacing: 0.1em; }
+.btn-collect-sub { font-family: var(--mono); font-size: 12px; opacity: 0.75; }
+.btn-collect:hover:not(:disabled) { box-shadow: 0 0 34px rgba(255, 196, 0, 0.7), inset 0 -6px 16px rgba(0, 0, 0, 0.35); }
+
 .btn-spin {
   width: 150px;
   height: 78px;
@@ -485,6 +512,8 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   .rng-box { width: 180px; }
   .btn-spin { width: 132px; height: 68px; }
   .btn-spin-label { font-size: 22px; }
+  .btn-collect { width: 92px; height: 68px; }
+  .btn-collect-label { font-size: 15px; }
   /* Wide enough that "+100 credits" stays on one line. */
   .wide { width: 116px; font-size: 12px; letter-spacing: 0.06em; }
 }
@@ -524,9 +553,14 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   .stepper { margin-top: 0; gap: 4px; }
   .stepper-value { font-size: 15px; min-width: 34px; }
   .stepper button { width: 26px; padding: 2px 0; }
-  .btn-spin { width: 100%; height: 46px; flex-direction: row; gap: 8px; align-items: baseline; justify-content: center; }
+  /* Spin takes whatever Collect leaves, so the pair spans the bar as one unit. */
+  .action-row { width: 100%; gap: 5px; }
+  .btn-spin { flex: 1 1 auto; width: auto; height: 46px; flex-direction: row; gap: 8px; align-items: baseline; justify-content: center; }
   .btn-spin-label { font-size: 18px; }
   .btn-spin-sub { font-size: 11px; }
+  .btn-collect { flex: 0 0 33%; width: auto; height: 46px; flex-direction: row; gap: 6px; align-items: baseline; justify-content: center; }
+  .btn-collect-label { font-size: 14px; }
+  .btn-collect-sub { font-size: 10px; }
   /* One row of four rather than two stacked pairs. */
   .control-stack { flex: 1 1 0; flex-direction: row; gap: 5px; }
   .wide { width: auto; flex: 1 1 0; min-width: 0; padding: 5px 2px; font-size: 9px; letter-spacing: 0; }
@@ -561,6 +595,12 @@ button:disabled { opacity: 0.35; cursor: not-allowed; }
   .btn-spin { width: 112px; height: 44px; flex-direction: row; gap: 8px; align-items: baseline; justify-content: center; }
   .btn-spin-label { font-size: 17px; }
   .btn-spin-sub { font-size: 11px; }
+  /* "Collect" is nearly twice the width of "Spin", and at this height there is
+     no room for both the word and the amount - the Credits meter is inches away
+     and already shows what collecting would pay. */
+  .btn-collect { width: 104px; height: 44px; padding: 4px 6px; flex-direction: row; gap: 6px; align-items: baseline; justify-content: center; }
+  .btn-collect-label { font-size: 14px; letter-spacing: 0.06em; }
+  .btn-collect-sub { display: none; }
   .wide { width: 88px; padding: 4px 6px; font-size: 10px; letter-spacing: 0.04em; }
   .feature-note, .rng-force, .rng-history { display: none; }
   .feature { padding: 4px 8px; }

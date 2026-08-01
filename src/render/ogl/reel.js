@@ -4,9 +4,10 @@
  * index showing in the centre row is always `angle / step`.
  */
 
-import { Transform, Mesh, Geometry } from 'ogl';
+import { Transform, Geometry } from 'ogl';
 import { REEL_STRIPS } from '../../game/symbols.js';
 import { cylinder, torus, roundedBox, plane } from './geometry.js';
+import { materialMesh } from './material.js';
 
 export const CELL_HEIGHT = 0.84;
 export const REEL_WIDTH = 1.12;
@@ -70,17 +71,15 @@ export class Reel {
   _buildDrumBody(material) {
     const gl = this.gl;
     const bodyGeo = new Geometry(gl, cylinder(this.radius - 0.02, this.radius - 0.02, REEL_WIDTH * 0.86, 48));
-    const body = new Mesh(gl, {
-      geometry: bodyGeo,
-      program: material({ color: 0x14141c, emissive: 0x000000, emissiveIntensity: 0, metalness: 0.55, roughness: 0.55, opacity: 1 }),
-    });
+    const body = materialMesh(gl, bodyGeo,
+      material({ color: 0x14141c, emissive: 0x000000, emissiveIntensity: 0, metalness: 0.55, roughness: 0.55, opacity: 1 }));
     body.rotation.z = Math.PI / 2;
     body.setParent(this.drum);
 
     const rimGeo = new Geometry(gl, torus(this.radius + 0.01, 0.035, 8, 56));
     const rimMat = material({ color: 0xb9c4d6, emissive: 0x0a2740, emissiveIntensity: 0.5, metalness: 0.9, roughness: 0.42, opacity: 1 });
     for (const sign of [-1, 1]) {
-      const rim = new Mesh(gl, { geometry: rimGeo, program: rimMat });
+      const rim = materialMesh(gl, rimGeo, rimMat);
       rim.position.x = sign * REEL_WIDTH * 0.44;
       rim.rotation.y = Math.PI / 2;
       rim.setParent(this.drum);
@@ -91,7 +90,7 @@ export class Reel {
     const spokeMat = material({ color: 0x2a3040, emissive: 0x000000, emissiveIntensity: 0, metalness: 0.8, roughness: 0.4, opacity: 1 });
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * TWO_PI;
-      const spoke = new Mesh(gl, { geometry: spokeGeo, program: spokeMat });
+      const spoke = materialMesh(gl, spokeGeo, spokeMat);
       spoke.position.set(0, Math.sin(a) * (this.radius - 0.05), Math.cos(a) * (this.radius - 0.05));
       spoke.rotation.x = -a;
       spoke.setParent(this.drum);
@@ -123,7 +122,7 @@ export class Reel {
       symbol.stripIndex = i;
       this.symbolMeshes.push(symbol);
 
-      const tile = new Mesh(gl, { geometry: tileGeo, program: tileMat });
+      const tile = materialMesh(gl, tileGeo, tileMat);
       tile.position.set(0, Math.sin(a) * (this.radius + 0.005), Math.cos(a) * (this.radius + 0.005));
       tile.rotation.x = -a;
       tile.setParent(cell);
@@ -174,6 +173,16 @@ export class Reel {
     };
   }
 
+  /**
+   * Free-run the drum at a constant speed, with no target stop. Attract mode
+   * uses this; give each reel a different `turnsPerSecond` and they drift apart
+   * instead of turning as one block.
+   */
+  spinFree(turnsPerSecond) {
+    this.spinning = true;
+    this._anim = { kind: 'free', speed: turnsPerSecond * TWO_PI, elapsed: 0, delay: 0 };
+  }
+
   /** Move one symbol down - the nudge. */
   nudge(duration = 0.34) {
     const from = this.angle;
@@ -200,6 +209,14 @@ export class Reel {
   update(dt) {
     const anim = this._anim;
     if (!anim) return;
+
+    // Free-running: no target, no easing, so it never finishes on its own.
+    if (anim.kind === 'free') {
+      this.angle = (this.angle + anim.speed * dt) % TWO_PI;
+      this.drum.rotation.x = this.angle;
+      this._cullCells();
+      return;
+    }
 
     anim.elapsed += dt;
     const t = anim.elapsed - anim.delay;

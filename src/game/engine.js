@@ -354,6 +354,20 @@ export class SlotMachine {
   addCredits(amount) {
     this.credits = round2(this.credits + amount);
   }
+
+  /**
+   * Bank the meter and leave the machine empty. Collecting ends the session, so
+   * any hold offer left over from the last spin goes with it - the same reset
+   * `spin` does, so the state machine sees nothing unusual.
+   */
+  collect() {
+    const amount = this.credits;
+    this.credits = 0;
+    this.heldReels.fill(false);
+    this.holdsAvailable = false;
+    this.consecutiveHolds = 0;
+    return amount;
+  }
 }
 
 export function round2(v) {

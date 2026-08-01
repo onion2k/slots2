@@ -227,12 +227,26 @@ Verified from 320×568 through 1600×900 including tablet portrait and landscape
 phone: no element overflows the viewport, and nothing overlaps the projected
 reel window at any size.
 
-### Attract mode
+### Attract mode and the camera tour
 
-Left idle for 12 seconds with nothing to touch it, the machine tours itself:
-four slow shots — low under the marquee, in on the drums, high and wide, down
-over the button deck — each glided into over ~6 seconds and held. Any input at
-all, or the round flow leaving idle, brings the camera home over 1.1 seconds.
+Two separate things, easy to confuse because a cabinet does both at once:
+
+**Attract** is a machine state (`mode === 'attract'`). Collect banks the meter,
+empties the machine and drops it into attract: the dot matrix loops "Add credits
+to start", the five drums free-run at unrelated speeds so they never fall into
+step, and a lamp steps round the reel buttons. Either +100 credits or Spin feeds
+it and wakes it up. Spin does *not* play a round from attract — the player still
+chooses when to spend, so one press cannot cost them a stake.
+
+**The camera tour** is what the camera does while nobody is playing: four slow
+shots — low under the marquee, in on the drums, high and wide, down over the
+button deck — each glided into over ~6 seconds and held. It runs immediately in
+attract (an emptied machine is unattended by definition, and a passing cursor
+will not stop it — only credit will), and after 12 untouched seconds at idle
+with credit still in the machine. Any input, or the machine changing mode at
+all, brings the camera home over 1.1 seconds; a mode change counts as activity
+whether or not an input event was seen, so a round ending restarts the countdown
+instead of dropping straight back into the tour.
 
 Shots are stored as offsets from the framing `resize()` solves (yaw, pitch, a
 multiplier on the fitted distance, and a vertical aim offset), never as absolute

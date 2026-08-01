@@ -3,12 +3,13 @@
  * dot matrix. Knows nothing about the rules - `main.js` drives it.
  */
 
-import { Renderer, Camera, Transform, Mesh, Geometry, Vec3, Raycast, Vec2 } from 'ogl';
+import { Renderer, Camera, Transform, Geometry, Vec3, Raycast, Vec2 } from 'ogl';
 
 import { Reel } from './ogl/reel.js';
 import { buildCabinet, cellPosition } from './ogl/cabinet.js';
 import { DotMatrix } from './ogl/dotmatrix.js';
-import { createSymbolFactory, createMaterialCache } from './ogl/symbols.js';
+import { createSymbolFactory } from './ogl/symbols.js';
+import { createMaterialCache, materialMesh, setMaterial } from './ogl/material.js';
 import { createLightUniforms, MAX_POINT_LIGHTS, srgbToLinear } from './ogl/lighting.js';
 import { plane } from './ogl/geometry.js';
 import { Bloom } from './ogl/bloom.js';
@@ -34,7 +35,9 @@ const SPOT = {
   distance: 40, angle: 0.7, penumbra: 0.6, decay: 1.5,
 };
 
-// Attract camera. Every shot is an offset from the framing resize() solves, not
+// The camera tour an unattended machine runs. Deliberately not called "attract"
+// - that is a machine state in main.js, and the tour is only what the camera
+// does during it. Every shot is an offset from the framing resize() solves, not
 // an absolute position, so the tour survives any viewport or HUD inset: yaw and
 // pitch orbit the cabinet centre, dolly scales the fitted distance, and targetY
 // slides what the camera aims at. All-zero (dolly 1) is the standard view, so
@@ -43,7 +46,7 @@ const CAMERA_HOME = { yaw: 0, pitch: 0, dolly: 1, targetY: 0 };
 const CAMERA_KEYS = Object.keys(CAMERA_HOME);
 // `move` is the glide into the shot, `hold` how long it sits there. Both are
 // generous - this is scenery, not a camera move the player is waiting on.
-const ATTRACT_SHOTS = [
+const TOUR_SHOTS = [
   // Off to the left and low, looking up into the marquee.
   { yaw: -0.34, pitch: -0.13, dolly: 0.94, targetY: 1.6, move: 7, hold: 2.5 },
   // Pushed in on the reel window, angled enough to show the drums are round.
@@ -63,7 +66,7 @@ const ATTRACT_SHOTS = [
 const MIN_DOLLY_LANDSCAPE = 0.82;
 const MIN_DOLLY_PORTRAIT = 0.93;
 // The player is waiting on this one, so it is quick without being a cut.
-const ATTRACT_RETURN = 1.1;
+const TOUR_RETURN = 1.1;
 
 const smoothstep = (t) => t * t * (3 - 2 * t);
 
@@ -101,7 +104,7 @@ export class Stage {
     // Where the camera is now, and the shot it is gliding towards. `mix` is how
     // far the tour has taken over, and fades out the standing idle drift so the
     // two motions never fight each other.
-    this.attract = false;
+    this.touring = false;
     this._view = { ...CAMERA_HOME, mix: 0 };
     this._shot = -1;
     this._startMove(CAMERA_HOME, 1);
@@ -192,7 +195,7 @@ export class Stage {
 
   _buildCabinet() {
     this.cabinet = buildCabinet({
-      gl: this.gl, material: this.material, lightUniforms: this.lightUniforms, drumRadius: this.drumRadius,
+      gl: this.gl, material: this.material, drumRadius: this.drumRadius,
     });
     this.cabinet.group.setParent(this.scene);
     this.buttonsByName = new Map();
@@ -208,7 +211,7 @@ export class Stage {
 
   _buildFloor() {
     const floorMaterial = this.material({ color: 0x0a0a12, emissive: 0x000000, emissiveIntensity: 0, metalness: 0.6, roughness: 0.35, opacity: 1 });
-    const floor = new Mesh(this.gl, { geometry: new Geometry(this.gl, plane(60, 40)), program: floorMaterial });
+    const floor = materialMesh(this.gl, new Geometry(this.gl, plane(60, 40)), floorMaterial);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -7.6;
     floor.setParent(this.scene);
@@ -305,19 +308,19 @@ export class Stage {
   }
 
   /**
-   * Attract mode: an unattended machine slowly tours itself. Turning it off
-   * glides back to the standard view rather than cutting, so a player who has
-   * just pressed spin sees the camera settle as the reels get going.
+   * Start or stop the slow tour of the cabinet. Turning it off glides back to
+   * the standard view rather than cutting, so a player who has just pressed
+   * spin sees the camera settle as the reels get going.
    */
-  setAttract(on) {
-    if (on === this.attract) return;
-    this.attract = on;
+  setTouring(on) {
+    if (on === this.touring) return;
+    this.touring = on;
     if (on) {
       this._shot = 0;
-      this._startMove(ATTRACT_SHOTS[0], ATTRACT_SHOTS[0].move);
+      this._startMove(TOUR_SHOTS[0], TOUR_SHOTS[0].move);
     } else {
       this._shot = -1;
-      this._startMove(CAMERA_HOME, ATTRACT_RETURN);
+      this._startMove(CAMERA_HOME, TOUR_RETURN);
     }
   }
 
@@ -335,14 +338,14 @@ export class Stage {
     for (const key of CAMERA_KEYS) {
       this._view[key] = this._moveFrom[key] + (this._moveGoal[key] - this._moveFrom[key]) * k;
     }
-    const mixGoal = this.attract ? 1 : 0;
+    const mixGoal = this.touring ? 1 : 0;
     this._view.mix = this._moveFrom.mix + (mixGoal - this._moveFrom.mix) * k;
 
-    if (!this.attract) return;
+    if (!this.touring) return;
     // Held long enough - move on to the next angle.
-    if (this._moveT >= this._moveDur + ATTRACT_SHOTS[this._shot].hold) {
-      this._shot = (this._shot + 1) % ATTRACT_SHOTS.length;
-      this._startMove(ATTRACT_SHOTS[this._shot], ATTRACT_SHOTS[this._shot].move);
+    if (this._moveT >= this._moveDur + TOUR_SHOTS[this._shot].hold) {
+      this._shot = (this._shot + 1) % TOUR_SHOTS.length;
+      this._startMove(TOUR_SHOTS[this._shot], TOUR_SHOTS[this._shot].move);
     }
   }
 
@@ -438,13 +441,13 @@ export class Stage {
     // so far past the bloom threshold that a big win turns into a white haze.
     const breathe = 1 + Math.sin(this.time * 1.6) * 0.12 + this.neonPulse * 0.5;
     for (const part of this.cabinet.neonParts) {
-      const u = part.program.uniforms.uEmissiveIntensity;
-      if (part.program.userData === undefined) part.program.userData = { baseEmissive: u.value };
-      u.value = part.program.userData.baseEmissive * breathe;
+      const u = part.material.uniforms.uEmissiveIntensity;
+      if (part.material.userData === undefined) part.material.userData = { baseEmissive: u.value };
+      u.value = part.material.userData.baseEmissive * breathe;
     }
 
     // Marquee bulb chase. The pattern only changes on whole-step boundaries, so
-    // reassigning 26 programs every frame is wasted work - skip unless the
+    // reassigning 26 materials every frame is wasted work - skip unless the
     // chase has actually advanced.
     this.bulbPhase += dt * (3 + this.neonPulse * 12);
     const bulbStep = Math.floor(this.bulbPhase);
@@ -453,7 +456,7 @@ export class Stage {
       const bulbs = this.cabinet.bulbs;
       const { lit, dim } = this.cabinet.bulbMaterials;
       for (let i = 0; i < bulbs.length; i++) {
-        bulbs[i].program = (bulbStep + i) % 3 === 0 ? lit : dim;
+        setMaterial(bulbs[i], (bulbStep + i) % 3 === 0 ? lit : dim);
       }
     }
 
@@ -462,7 +465,7 @@ export class Stage {
       const ud = b.userData;
       ud.pressed = Math.max(0, (ud.pressed ?? 0) - dt * 0.8);
       b.position.z = ud.baseZ - ud.pressed;
-      const u = ud.capProgram.uniforms;
+      const u = ud.capMaterial.uniforms;
       const wantLit = ud.lit && ud.enabled;
       const flash = wantLit ? 0.6 + Math.abs(Math.sin(this.time * 4)) * 1.9 : ud.enabled ? 0.3 : 0.05;
       u.uEmissiveIntensity.value += (flash - u.uEmissiveIntensity.value) * Math.min(1, dt * 12);

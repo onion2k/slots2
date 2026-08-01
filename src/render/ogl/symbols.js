@@ -6,13 +6,12 @@
  * bounds and applies the same centre-and-fit that the three version does.
  */
 
-import { Transform, Mesh, Geometry, Program } from 'ogl';
+import { Transform, Geometry } from 'ogl';
 import { SYM, SYMBOLS } from '../../game/symbols.js';
 import {
-  extrudePolygon, lathe, roundedBox, sphere, cylinder, torus,
-  starOutline, roundedRectOutline,
+  extrudePolygon, lathe, roundedBox, sphere, cylinder, torus, starOutline,
 } from './geometry.js';
-import { standardVertex, standardFragment, materialUniforms } from './lighting.js';
+import { createMaterialCache, materialMesh } from './material.js';
 
 // Matching three's EXTRUDE options, which is where the edge catch-lights come from.
 const BEVEL = { size: 0.035, thickness: 0.035, segments: 3 };
@@ -28,28 +27,6 @@ const metal = (color, emissive, o = {}) => ({
 const glossy = (color, emissive, emissiveIntensity = 0.45) => ({
   color, emissive, metalness: 0, roughness: 0.2, emissiveIntensity, opacity: 1,
 });
-
-/**
- * Programs are shared between every part using the same material, exactly as
- * three shares a material instance. The light uniform objects are shared by
- * reference so updating them once updates every program.
- */
-export function createMaterialCache(gl, lightUniforms) {
-  const cache = new Map();
-  return function material(spec) {
-    const key = JSON.stringify(spec);
-    if (!cache.has(key)) {
-      cache.set(key, new Program(gl, {
-        vertex: standardVertex,
-        fragment: standardFragment,
-        uniforms: { ...lightUniforms, ...materialUniforms(spec) },
-        transparent: spec.opacity < 1,
-        cullFace: spec.opacity < 1 ? false : gl.BACK,
-      }));
-    }
-    return cache.get(key);
-  };
-}
 
 function geometryCache(gl) {
   const cache = new Map();
@@ -205,16 +182,8 @@ function partsFor(id, geo) {
           material: { color: 0xfff3c4, emissive: 0xffd54f, emissiveIntensity: 0.8, metalness: 0.9, roughness: 0.25, opacity: 1 },
         },
       ];
-    default:
-      return [{
-        geometry: geo('fallback', () => roundedRectFallback()),
-        material: metal(def.color, def.glow),
-      }];
+    // Every id in SYM has a case above, so there is no default arm to fall to.
   }
-}
-
-function roundedRectFallback() {
-  return extrudePolygon(roundedRectOutline(0.7, 0.7, 0.1), 0.15);
 }
 
 // --- assembly --------------------------------------------------------------
@@ -261,7 +230,7 @@ export function createSymbolFactory(gl, lightUniforms) {
     inner.scale.set(scale, scale, scale);
 
     for (const part of parts) {
-      const mesh = new Mesh(gl, { geometry: part.geometry, program: material(part.material) });
+      const mesh = materialMesh(gl, part.geometry, material(part.material));
       const [px, py, pz] = part.position ?? [0, 0, 0];
       mesh.position.set(px - centre[0], py - centre[1], pz - centre[2]);
       if (part.rotation) mesh.rotation.set(...part.rotation);
