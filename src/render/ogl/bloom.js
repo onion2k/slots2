@@ -158,21 +158,43 @@ export class Bloom {
     this.scene = null;
   }
 
+  /**
+   * Allocates the target chain on the first call and resizes it in place after
+   * that. Reallocating instead leaked the whole chain: OGL's Texture has no
+   * dispose method, so the old `scene.texture.dispose?.()` was a silent no-op
+   * and every resize stranded 11 targets - tens of megabytes each at dpr 2.
+   */
   resize(width, height) {
     const gl = this.gl;
-    this.scene?.texture?.dispose?.();
-    this.scene = new RenderTarget(gl, { width, height, ...this.targetOptions, depth: true });
+    if (this.width === width && this.height === height) return;
+    this.width = width;
+    this.height = height;
 
-    this.levels = [];
+    if (!this.scene) {
+      this.scene = new RenderTarget(gl, { width, height, ...this.targetOptions, depth: true });
+      let w = Math.max(1, width >> 1);
+      let h = Math.max(1, height >> 1);
+      for (let i = 0; i < LEVELS; i++) {
+        this.levels.push({
+          width: w,
+          height: h,
+          a: new RenderTarget(gl, { width: w, height: h, ...this.targetOptions }),
+          b: new RenderTarget(gl, { width: w, height: h, ...this.targetOptions }),
+        });
+        w = Math.max(1, w >> 1);
+        h = Math.max(1, h >> 1);
+      }
+      return;
+    }
+
+    this.scene.setSize(width, height);
     let w = Math.max(1, width >> 1);
     let h = Math.max(1, height >> 1);
-    for (let i = 0; i < LEVELS; i++) {
-      this.levels.push({
-        width: w,
-        height: h,
-        a: new RenderTarget(gl, { width: w, height: h, ...this.targetOptions }),
-        b: new RenderTarget(gl, { width: w, height: h, ...this.targetOptions }),
-      });
+    for (const level of this.levels) {
+      level.width = w;
+      level.height = h;
+      level.a.setSize(w, h);
+      level.b.setSize(w, h);
       w = Math.max(1, w >> 1);
       h = Math.max(1, h >> 1);
     }
