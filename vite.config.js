@@ -45,8 +45,5 @@ export default defineConfig({
   plugins: [precompress()],
   build: {
     target: 'esnext',
-    rollupOptions: {
-      input: { main: 'index.html', prototype: 'prototype.html' },
-    },
   },
 });
