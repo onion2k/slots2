@@ -11,6 +11,12 @@ import { Transform, Mesh, Geometry, Program } from 'ogl';
 import { glyph, GLYPH_WIDTH, GLYPH_HEIGHT, GLYPH_SPACING, textWidth } from '../font5x7.js';
 import { box } from './geometry.js';
 
+// Point sprites have no mipmapping: as a dot's true projected size shrinks
+// with distance, its circular cutout (drawn via `discard`, not primitive
+// coverage) shrinks with it, and the dot lattice starts to alias against the
+// screen's pixel grid - a Moire crosshatch right across the marquee. Flooring
+// gl_PointSize stops it ever getting that small; vFade dims the oversized dot
+// back down by its area ratio so the marquee doesn't flare bright as it recedes.
 const VERT = /* glsl */ `
   attribute vec3 position;
   attribute vec3 aColor;
@@ -18,11 +24,17 @@ const VERT = /* glsl */ `
   uniform mat4 projectionMatrix;
   uniform float uSize;
   uniform float uScale;
+  uniform float uMinPx;
   varying vec3 vColor;
+  varying float vFade;
   void main() {
     vColor = aColor;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = uSize * (uScale / -mv.z);
+    float trueSize = uSize * (uScale / -mv.z);
+    float size = max(trueSize, uMinPx);
+    float shrink = clamp(trueSize / uMinPx, 0.0, 1.0);
+    vFade = shrink * shrink;
+    gl_PointSize = size;
     gl_Position = projectionMatrix * mv;
   }
 `;
@@ -30,6 +42,7 @@ const VERT = /* glsl */ `
 const FRAG = /* glsl */ `
   precision highp float;
   varying vec3 vColor;
+  varying float vFade;
   void main() {
     vec2 uv = gl_PointCoord - 0.5;
     float d = length(uv);
@@ -37,7 +50,7 @@ const FRAG = /* glsl */ `
     float edge = smoothstep(0.5, 0.16, d);
     float core = smoothstep(0.32, 0.0, d);
     vec3 c = vColor * (0.5 + core * 1.1);
-    gl_FragColor = vec4(c * edge, edge);
+    gl_FragColor = vec4(c * edge * vFade, edge * vFade);
   }
 `;
 
@@ -83,7 +96,8 @@ export class DotMatrix {
     this.program = new Program(gl, {
       vertex: VERT,
       fragment: FRAG,
-      uniforms: { uSize: { value: dotSize }, uScale: { value: 400 } },
+      // Floor in physical pixels, so it holds regardless of devicePixelRatio.
+      uniforms: { uSize: { value: dotSize }, uScale: { value: 400 }, uMinPx: { value: 3.5 } },
       transparent: true,
       depthWrite: false,
       cullFace: false,
