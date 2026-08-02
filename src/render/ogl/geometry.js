@@ -480,4 +480,3 @@ export function signedVolume({ position, index }) {
   }
   return total / 6;
 }
-
