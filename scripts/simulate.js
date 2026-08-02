@@ -80,10 +80,12 @@ function simulate(count) {
       if (outcome.bonus.kind === 'freeSpins') {
         free += outcome.bonus.freeSpins;
       } else if (outcome.bonus.kind === 'spinner') {
-        const prizes = outcome.bonus.prizes;
-        const mean = prizes.reduce((a, b) => a + b, 0) / prizes.length;
+        // Each rung already carries the board it lands on and what that board is
+        // worth, so the ladder can be read straight off.
+        const amounts = outcome.bonus.prizes.map((p) => p.amount);
+        const mean = amounts.reduce((a, b) => a + b, 0) / amounts.length;
         bonusValue += mean;
-        bonusValueTop += Math.max(...prizes);
+        bonusValueTop += Math.max(...amounts);
         roundWin += mean;
       } else {
         const stops = stopsForFiveOfAKind(outcome.bonus.symbol);

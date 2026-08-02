@@ -144,7 +144,7 @@ export function resolveSpin({ gameNumber, stakePerLine, lines, freeSpin = false,
   // cannot shift the nudge and hold draws for a game number already in the wild.
   // Base game only, like every other feature offer here.
   const bonus = !freeSpin && score.bonusCount >= BONUS_TRIGGER
-    ? drawBonus(rng.derive('bonus'), stakePerLine * lines)
+    ? drawBonus(rng.derive('bonus'), stakePerLine, lines, stops)
     : null;
 
   // Feature offers are drawn from their own streams and only apply to losing
@@ -182,16 +182,128 @@ export function resolveSpin({ gameNumber, stakePerLine, lines, freeSpin = false,
  * the winner spinner is the one thing the game number cannot predict; the wheel
  * they are stopping is fixed here, so a replay offers the same prizes.
  */
-function drawBonus(rng, totalStake) {
+function drawBonus(rng, stakePerLine, lines, stops) {
   const kind = BONUS_KINDS[rng.int(BONUS_KINDS.length)];
 
   if (kind === 'freeSpins') {
     return { kind, freeSpins: BONUS_FREE_SPINS[rng.int(BONUS_FREE_SPINS.length)] };
   }
   if (kind === 'spinner') {
-    return { kind, prizes: SPINNER_PRIZES.map((m) => round2(m * totalStake)) };
+    return { kind, prizes: spinnerLadder(stakePerLine, lines, stops) };
   }
   return { kind, symbol: BIG_WIN_SYMBOLS[rng.int(BIG_WIN_SYMBOLS.length)] };
+}
+
+/**
+ * The winner spinner's prize ladder, as real winning combinations.
+ *
+ * The reels land on whatever the player stops, so a prize cannot be an arbitrary
+ * sum - it has to be something the paytable can actually produce. `SPINNER_PRIZES`
+ * gives the shape wanted, in multiples of the total stake, and each rung snaps to
+ * the nearest combination the machine can pay. That also keeps the ladder honest
+ * across line counts: a line win is a multiple of the *line* stake, so the same
+ * combination is worth far more of a one-line spin than of a twenty-line one.
+ *
+ * Each rung then carries the board it will land on and what that board is really
+ * worth, rather than what the run alone pays: five bells down the centre often
+ * makes a second line as well, and the machine has to advertise the figure it is
+ * going to hand over. Fixing the stops here also keeps the round replayable - the
+ * drums still take the short way round to them from wherever they are.
+ */
+function spinnerLadder(stakePerLine, lines, boardStops) {
+  const combos = [];
+  for (const [id, pays] of Object.entries(PAYTABLE)) {
+    const symbol = Number(id);
+    // Wild only appears on reels 2, 3 and 4, so a run of them from reel 1 is not
+    // a board that exists - it could never be landed.
+    if (symbol === SYM.WILD) continue;
+    pays.forEach((pay, i) => combos.push({ symbol, count: i + 3, pay: pay * stakePerLine }));
+  }
+
+  const totalStake = stakePerLine * lines;
+  const used = new Set();
+  const ladder = [];
+  for (const target of SPINNER_PRIZES) {
+    const want = target * totalStake;
+    let best = null;
+    for (const combo of combos) {
+      if (used.has(`${combo.symbol}:${combo.count}`)) continue;
+      if (!best || Math.abs(combo.pay - want) < Math.abs(best.pay - want)) best = combo;
+    }
+    if (!best) break;
+    used.add(`${best.symbol}:${best.count}`);
+
+    const stops = stopsForCombo(best.symbol, best.count, boardStops, {
+      stakePerLine, lines, target: best.pay,
+    });
+    if (!stops) continue;
+    const score = evaluateWindow(buildWindow(stops), stakePerLine, lines, false);
+    ladder.push({ symbol: best.symbol, count: best.count, stops, amount: round2(score.total) });
+  }
+  return ladder.sort((a, b) => a.amount - b.amount);
+}
+
+/**
+ * Stops that show `count` of `symbol` along the centre row from reel 1, and
+ * break the run straight after so the line pays what was advertised rather than
+ * running on into a bigger win.
+ *
+ * Each reel takes the nearest index to where it already is, which is what lets
+ * the drums travel the short way round to get there.
+ */
+export function stopsForCombo(symbol, count, fromStops = null, exact = null) {
+  const candidates = [];
+  for (let reel = 0; reel < REEL_COUNT; reel++) {
+    const wanted = reel < count;
+    const ok = (s) => (wanted ? s === symbol : s !== symbol && s !== SYM.WILD);
+    const found = nearestStops(reel, fromStops ? fromStops[reel] : 0, ok);
+    if (!found.length) return null;
+    candidates.push(found);
+  }
+
+  const nearest = candidates.map((c) => c[0]);
+  if (!exact) return nearest;
+
+  // The rows above and below the run are whatever the strips put there, and they
+  // can quietly form a second winning line - which would pay the player more than
+  // the combination they chose. Try the next nearest positions until the board is
+  // worth exactly the run, counting in base-N so reel 1 moves first and the board
+  // stays as close as it can to where the drums already are.
+  const { stakePerLine, lines, target } = exact;
+  const span = candidates.reduce((n, c) => Math.max(n, c.length), 1);
+  for (let trial = 0; trial < EXACT_COMBO_TRIES; trial++) {
+    const stops = [];
+    let n = trial;
+    for (let reel = 0; reel < REEL_COUNT; reel++) {
+      const list = candidates[reel];
+      stops.push(list[(n % span) % list.length]);
+      n = Math.floor(n / span);
+    }
+    const score = evaluateWindow(buildWindow(stops), stakePerLine, lines, false);
+    if (Math.abs(score.total - target) < 0.005) return stops;
+  }
+  // Nothing clean within budget: land the nearest and let it be worth what it is
+  // worth. The ladder advertises the board, so the player is still told the truth.
+  return nearest;
+}
+
+/** How hard to look for a board that pays the combination and nothing else. */
+const EXACT_COMBO_TRIES = 240;
+/** Positions per reel the search may choose between, nearest first. */
+const COMBO_CANDIDATES = 4;
+
+/** Indices nearest `from`, either way round, whose centre symbol passes `ok`. */
+function nearestStops(reel, from, ok, limit = COMBO_CANDIDATES) {
+  const len = stripLength(reel);
+  const found = [];
+  for (let step = 0; step <= len / 2 && found.length < limit; step++) {
+    for (const dir of step === 0 ? [0] : [step, -step]) {
+      const i = (((from + dir) % len) + len) % len;
+      if (ok(symbolAt(reel, i)) && !found.includes(i)) found.push(i);
+      if (found.length >= limit) break;
+    }
+  }
+  return found;
 }
 
 /** Re-score an outcome after the player has nudged reels. */
@@ -264,9 +376,6 @@ export class SlotMachine {
     this.freeSpinWinnings = 0;
     this.nudgesLeft = 0;
     this.nudgesUsed = 0;
-    // Banked by the bonus round and paid out with the rest of the spin, so the
-    // meter is only ever credited in one place.
-    this.bonusWin = 0;
     this.heldReels = new Array(REEL_COUNT).fill(false);
     this.holdsAvailable = false;
     this.consecutiveHolds = 0;
@@ -342,7 +451,6 @@ export class SlotMachine {
     this.holdsAvailable = false;
     this.nudgesLeft = 0;
     this.nudgesUsed = 0;
-    this.bonusWin = 0;
     return outcome;
   }
 
@@ -383,17 +491,6 @@ export class SlotMachine {
   // ---- bonus round --------------------------------------------------------
 
   /**
-   * Bank a bonus prize. Deliberately does not touch the meter: `finishSpin`
-   * credits the round once, so a prize and a line win on the same spin cannot
-   * pay the player twice or race each other onto the meter.
-   */
-  awardBonus(amount) {
-    if (this.state !== MACHINE_STATE.BONUS) return 0;
-    this.bonusWin = round2(this.bonusWin + amount);
-    return this.bonusWin;
-  }
-
-  /**
    * Grant free spins outside the scatter path. The bonus only runs in the base
    * game, so this is always a fresh set rather than a retrigger.
    */
@@ -431,11 +528,7 @@ export class SlotMachine {
     const outcome = this.outcome;
     const score = outcome.score;
     this.state = MACHINE_STATE.PAYING;
-    // A bonus prize rides along with whatever the board itself was worth, so the
-    // round pays out as one figure and the meter is credited once.
-    const bonusWin = this.bonusWin;
-    this.bonusWin = 0;
-    this.lastWin = round2(score.total + bonusWin);
+    this.lastWin = round2(score.total);
 
     if (this.lastWin > 0) {
       this.credits = round2(this.credits + this.lastWin);

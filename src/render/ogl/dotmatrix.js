@@ -8,7 +8,8 @@
  */
 
 import { Transform, Mesh, Geometry, Program } from 'ogl';
-import { glyph, GLYPH_WIDTH, GLYPH_HEIGHT, GLYPH_SPACING, textWidth } from '../font5x7.js';
+import * as BIG from '../font5x7.js';
+import * as SMALL from '../font4x5.js';
 import { box } from './geometry.js';
 import { materialMesh } from './material.js';
 
@@ -66,6 +67,9 @@ export const PALETTE = {
 };
 
 const OFF = [0.055, 0.012, 0.006];
+
+/** Blank rows between stacked lines, so the two do not read as one block. */
+const STACK_GAP = 2;
 
 export class DotMatrix {
   /** `dotSize` is a dot diameter in world units, not pixels. */
@@ -156,28 +160,43 @@ export class DotMatrix {
   }
 
   /** Draw text with its top-left at (x, y) in dot coordinates. */
-  drawText(text, x, y, color, intensity = 1, columnTint = null) {
+  drawText(text, x, y, color, intensity = 1, columnTint = null, font = BIG) {
     let cursor = x;
     for (const ch of text) {
-      const cols = glyph(ch);
-      for (let cx = 0; cx < GLYPH_WIDTH; cx++) {
+      const cols = font.glyph(ch);
+      for (let cx = 0; cx < font.GLYPH_WIDTH; cx++) {
         const bits = cols[cx];
         if (bits) {
           const px = cursor + cx;
           const tint = columnTint ? columnTint(px) : color;
-          for (let cy = 0; cy < GLYPH_HEIGHT; cy++) {
+          for (let cy = 0; cy < font.GLYPH_HEIGHT; cy++) {
             if (bits & (1 << cy)) this.setDot(px, y + cy, tint, intensity);
           }
         }
       }
-      cursor += GLYPH_WIDTH + GLYPH_SPACING;
+      cursor += font.GLYPH_WIDTH + font.GLYPH_SPACING;
     }
-    return cursor - GLYPH_SPACING;
+    return cursor - font.GLYPH_SPACING;
   }
 
-  drawCentered(text, y, color, intensity = 1, columnTint = null) {
-    const w = textWidth(text);
-    return this.drawText(text, Math.round((this.width - w) / 2), y, color, intensity, columnTint);
+  drawCentered(text, y, color, intensity = 1, columnTint = null, font = BIG) {
+    const w = font.textWidth(text);
+    return this.drawText(text, Math.round((this.width - w) / 2), y, color, intensity, columnTint, font);
+  }
+
+  /**
+   * Lines of small text, centred as a block. For anything past the 16 characters
+   * the 5x7 face fits across the panel and too important to scroll past - a win
+   * line wants reading at a glance, not waiting for.
+   */
+  drawStacked(lines, color, intensity = 1) {
+    const step = SMALL.GLYPH_HEIGHT + STACK_GAP;
+    const block = lines.length * step - STACK_GAP;
+    let y = Math.round((this.height - block) / 2);
+    for (const line of lines) {
+      this.drawCentered(line, y, color, intensity, null, SMALL);
+      y += step;
+    }
   }
 
   // ---- message scheduling -------------------------------------------------
@@ -278,10 +297,16 @@ export class DotMatrix {
   }
 
   _renderMessage(msg) {
-    const textY = Math.floor((this.height - GLYPH_HEIGHT) / 2);
+    const textY = Math.floor((this.height - BIG.GLYPH_HEIGHT) / 2);
+
+    // Split on newlines and set it small enough to fit across the panel.
+    if (msg.mode === 'stack') {
+      this.drawStacked(msg.text.split('\n'), msg.color, 1.3);
+      return msg.t >= msg.hold;
+    }
 
     if (msg.mode === 'scroll') {
-      const w = textWidth(msg.text);
+      const w = BIG.textWidth(msg.text);
       const travel = this.width + w;
       const x = Math.round(this.width - msg.t * msg.speed);
       this.drawText(msg.text, x, textY, msg.color);
@@ -331,7 +356,9 @@ export class DotMatrix {
           color = PALETTE.amber;
           intensity = 1.2;
         } else if (mode === 'alarm') {
-          lit = Math.floor(this.time * 8) % 2 === (x < this.width / 2 ? 0 : 1);
+          // The whole border beats as one. Running the halves on opposite phases
+          // read as the panel tearing down the middle rather than as an alarm.
+          lit = Math.floor(this.time * 7) % 2 === 0;
           color = PALETTE.red;
           intensity = 1.6;
         } else if (mode === 'party') {
