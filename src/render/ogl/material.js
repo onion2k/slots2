@@ -21,7 +21,7 @@
  * order anyway.
  */
 
-import { Mesh, Program } from 'ogl';
+import { Mesh, Program, Geometry } from 'ogl';
 import { standardVertex, standardFragment, materialUniforms } from './lighting.js';
 
 /**
@@ -54,6 +54,24 @@ export function materialMesh(gl, geometry, material, options = {}) {
   mesh.material = material;
   mesh.onBeforeRender(bindMaterial);
   return mesh;
+}
+
+/**
+ * Memoises geometries by key, so a part repeated at the same size is tessellated
+ * once and shared rather than rebuilt per instance. The cabinet is assembled from
+ * a lot of small repeated pieces - five deck buttons, four reel dividers, two
+ * side wings - and each was building its own copy of an identical mesh.
+ *
+ * Keys are explicit rather than derived from the builder: minifiers rename
+ * functions, so anything keyed off `make.name` would quietly collapse different
+ * shapes into one. Any dimension that varies has to appear in the key.
+ */
+export function createGeometryCache(gl) {
+  const cache = new Map();
+  return (key, make) => {
+    if (!cache.has(key)) cache.set(key, new Geometry(gl, make()));
+    return cache.get(key);
+  };
 }
 
 /** Swap a mesh's material, following the program across if the state differs. */

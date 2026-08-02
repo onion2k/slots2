@@ -47,7 +47,9 @@ export class Hud {
     };
 
     this._wire();
-    this._buildPaytable();
+    // The paytable is a modal most players never open, and building it walks
+    // every symbol to make a row each. Left until it is first asked for.
+    this.paytableBuilt = false;
     this.history = [];
   }
 
@@ -60,7 +62,7 @@ export class Hud {
     $('btn-credit').addEventListener('click', () => this.h.onAddCredit());
     $('btn-replay').addEventListener('click', () => this.h.onReplay());
 
-    $('btn-paytable').addEventListener('click', () => { this.el.paytable.hidden = false; });
+    $('btn-paytable').addEventListener('click', () => this.openPaytable());
     $('btn-close-paytable').addEventListener('click', () => { this.el.paytable.hidden = true; });
     this.el.paytable.addEventListener('click', (e) => {
       if (e.target === this.el.paytable) this.el.paytable.hidden = true;
@@ -92,13 +94,24 @@ export class Hud {
         e.preventDefault();
         this.h.onSpin();
       }
-      if (e.code === 'KeyP') this.el.paytable.hidden = !this.el.paytable.hidden;
+      if (e.code === 'KeyP') {
+        if (this.el.paytable.hidden) this.openPaytable();
+        else this.el.paytable.hidden = true;
+      }
       if (e.code === 'Escape') {
         this.el.paytable.hidden = true;
         this.setDebugOpen(false);
       }
       if (e.code >= 'Digit1' && e.code <= 'Digit5') this.h.onReelKey(Number(e.code.slice(-1)) - 1);
     });
+  }
+
+  openPaytable() {
+    if (!this.paytableBuilt) {
+      this._buildPaytable();
+      this.paytableBuilt = true;
+    }
+    this.el.paytable.hidden = false;
   }
 
   _buildPaytable() {

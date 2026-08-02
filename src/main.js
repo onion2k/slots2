@@ -7,15 +7,17 @@
 
 import './style.css';
 
-import { Stage } from './render/stage.js';
-import { PALETTE } from './render/ogl/dotmatrix.js';
+import { PALETTE } from './render/palette.js';
 import { SlotMachine, stopsForFiveOfAKind } from './game/engine.js';
 import { newGameNumber, formatGameNumber } from './game/rng.js';
 import { SYMBOLS, SYM, STAKE_OPTIONS, LINE_OPTIONS, REEL_COUNT, ROW_COUNT } from './game/symbols.js';
 import { Hud } from './ui/hud.js';
 import { Audio } from './audio.js';
 
-const stage = new Stage(document.getElementById('scene'));
+// The renderer arrives on its own chunk, after the page has painted - see the
+// boot section at the foot of this file. Until it lands there is no stage, and
+// nothing that touches one may run.
+let stage = null;
 const audio = new Audio();
 // Empty, like a cabinet nobody has played yet: boot drops straight into attract
 // and the player feeds it, rather than the machine handing out a free float.
@@ -181,7 +183,7 @@ function tickWaiters(dt) {
 // HUD wiring
 // ---------------------------------------------------------------------------
 
-const hud = new Hud({
+const hud = new Hud(untilReady({
   onSpin: () => handleSpinPress(),
   onStakeStep: (dir) => stepOption(STAKE_OPTIONS, machine.stakePerLine, dir, (v) => machine.setStake(v)),
   onLinesStep: (dir) => stepOption(LINE_OPTIONS, machine.lines, dir, (v) => machine.setLines(v)),
@@ -236,7 +238,19 @@ const hud = new Hud({
   },
   onForceSeed: (value, playNow = false) => setForcedSeed(value, playNow),
   onReelKey: (index) => handleReelPress(index),
-});
+}));
+
+/**
+ * Wraps the HUD callbacks so none of them fire before the renderer has landed.
+ * The buttons are disabled in that window anyway, but the keyboard reaches spin,
+ * the paytable and the reel picks directly, and every one of those paths ends up
+ * talking to the drums or the marquee.
+ */
+function untilReady(handlers) {
+  return Object.fromEntries(
+    Object.entries(handlers).map(([name, fn]) => [name, (...args) => (stage ? fn(...args) : undefined)]),
+  );
+}
 
 function stepOption(options, current, dir, apply) {
   const idx = options.indexOf(current);
@@ -260,10 +274,12 @@ function setForcedSeed(value, playNow = false) {
 // input routing
 // ---------------------------------------------------------------------------
 
-stage.onButton((name) => {
-  audio.resume();
-  if (name.startsWith('reel-')) handleReelPress(Number(name.slice(5)));
-});
+function wireCabinetButtons() {
+  stage.onButton((name) => {
+    audio.resume();
+    if (name.startsWith('reel-')) handleReelPress(Number(name.slice(5)));
+  });
+}
 
 function handleSpinPress() {
   audio.resume();
@@ -813,18 +829,21 @@ function syncUi() {
     // Collecting banks the lot, so the win meter starts clean rather than
     // holding the last round's figure through the whole attract loop.
     displayWin: attract ? 0 : mode === 'paying' ? displayWin : machine.lastWin,
-    spinEnabled: attract || mode === 'idle' || mode === 'nudge' || mode === 'paying',
+    // Nothing is pressable until the machine exists to press: every control ends
+    // up driving the drums, and the wait is a fraction of a second.
+    spinEnabled: !!stage && (attract || mode === 'idle' || mode === 'nudge' || mode === 'paying'),
     spinLabel: attract ? 'Start'
       : mode === 'nudge' ? 'Done'
         : mode === 'paying' ? 'Skip'
           : machine.inFreeSpins ? 'Free' : 'Spin',
-    collectEnabled: spinnerLive || (mode === 'idle' && !machine.inFreeSpins && machine.credits > 0),
+    collectEnabled: !!stage && (spinnerLive || (mode === 'idle' && !machine.inFreeSpins && machine.credits > 0)),
     collectLabel: spinnerLive ? 'Stop' : 'Collect',
     collectArmed: spinnerLive,
     autoplay: autoLeft > 0,
     autoLeft,
   };
   hud.sync(machine, ui);
+  if (!stage) return;
 
   // Attract mode runs a lamp round the deck; otherwise the reel buttons only
   // light for the feature that is actually asking for a pick.
@@ -854,15 +873,13 @@ function initialBoard() {
   machine.lastStops = START_STOPS.slice();
 }
 
-initialBoard();
 hud.setMuted(false);
-// An empty machine has only one sensible resting state, and it is the one the
-// Collect path already builds: drums free-running under "Add credits to start".
-enterAttract();
+syncUi();
 
 // The control bar's height changes as it wraps, so feed it back to the stage and
 // let it frame the cabinet in whatever space is left.
 const trackInsets = () => {
+  if (!stage) return;
   const { top, bottom } = hud.insets();
   stage.setInsets(top, bottom);
 };
@@ -870,7 +887,6 @@ const insetObserver = new ResizeObserver(trackInsets);
 insetObserver.observe(document.querySelector('.hud-bottom'));
 insetObserver.observe(document.querySelector('.panel-left'));
 window.addEventListener('resize', trackInsets);
-trackInsets();
 
 // Browsers block WebAudio until a user gesture; with no boot screen to click
 // through, unlock it on whatever gesture happens first.
@@ -932,13 +948,52 @@ function frame(now) {
 
   requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
+
+/**
+ * Bring up the 3D machine.
+ *
+ * The renderer is four fifths of the bundle - OGL, the stage, the cabinet, the
+ * drums, the dot matrix - and none of it is needed to put the control panel on
+ * screen. So it comes down on its own chunk while the browser paints the HUD.
+ *
+ * The fetch starts immediately; only the ~60 ms of building is held back to the
+ * first frame. Waiting for a frame to *ask* for the chunk would strand a
+ * backgrounded tab, where requestAnimationFrame may not fire for many seconds.
+ */
+const stageModule = import('./render/stage.js');
+
+async function bootStage() {
+  const { Stage } = await stageModule;
+  stage = new Stage(document.getElementById('scene'));
+
+  wireCabinetButtons();
+  initialBoard();
+  trackInsets();
+  // An empty machine has only one sensible resting state, and it is the one the
+  // Collect path already builds: drums free-running under "Add credits to start".
+  enterAttract();
+
+  last = performance.now();
+  requestAnimationFrame(frame);
+  // Marks the point the machine is on screen and playable, as distinct from the
+  // HUD being interactive - which happens a good deal earlier.
+  performance.mark('machine-ready');
+}
+
+// Build on the first frame, so the paint the HUD is waiting for happens first -
+// with a timer as backstop, because a tab in the background gets no frames and
+// should still be ready by the time it is looked at.
+let booted = false;
+const bootOnce = () => { if (!booted) { booted = true; bootStage(); } };
+requestAnimationFrame(bootOnce);
+setTimeout(bootOnce, 300);
 
 // Handy for poking at outcomes from the console. `tick` advances the game by
 // hand, which is useful when requestAnimationFrame is throttled.
 window.tinySlots = {
   machine,
-  stage,
+  // A getter: the renderer arrives after this object is built.
+  get stage() { return stage; },
   playRound,
   setForcedSeed,
   get mode() { return mode; },
