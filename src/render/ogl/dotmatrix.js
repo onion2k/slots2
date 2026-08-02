@@ -8,10 +8,14 @@
  */
 
 import { Transform, Mesh, Geometry, Program } from 'ogl';
+import { PALETTE } from '../palette.js';
 import * as BIG from '../font5x7.js';
 import * as SMALL from '../font4x5.js';
 import { box } from './geometry.js';
 import { materialMesh } from './material.js';
+
+// Re-exported so existing importers of the matrix keep working.
+export { PALETTE };
 
 // Point sprites have no mipmapping: as a dot's true projected size shrinks
 // with distance, its circular cutout (drawn via `discard`, not primitive
@@ -55,16 +59,6 @@ const FRAG = /* glsl */ `
     gl_FragColor = vec4(c * edge * vFade, edge * vFade);
   }
 `;
-
-export const PALETTE = {
-  amber: [1.0, 0.55, 0.06],
-  red: [1.0, 0.14, 0.08],
-  green: [0.18, 1.0, 0.35],
-  cyan: [0.25, 0.9, 1.0],
-  white: [1.0, 0.95, 0.85],
-  gold: [1.0, 0.8, 0.15],
-  magenta: [1.0, 0.15, 0.85],
-};
 
 const OFF = [0.055, 0.012, 0.006];
 
