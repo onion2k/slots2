@@ -183,6 +183,25 @@ export class Reel {
     this._anim = { kind: 'free', speed: turnsPerSecond * TWO_PI, elapsed: 0, delay: 0 };
   }
 
+  /**
+   * Ease onto `targetStop` the short way round - forwards or back, whichever
+   * reaches it first. For placing the drums on a particular board rather than
+   * spinning them for a result: the winner spinner uses it to walk the reels
+   * onto the combination the player stopped on.
+   */
+  settleTo(targetStop, { delay = 0, duration = 1.0 } = {}) {
+    const from = this.angle;
+    const norm = ((targetStop % this.length) + this.length) % this.length;
+    // Wrap the difference into +/- half a turn, so the drum never goes the long
+    // way round to a symbol that is sitting just behind it.
+    let delta = norm * this.step - from;
+    delta -= TWO_PI * Math.round(delta / TWO_PI);
+
+    this.stop = targetStop;
+    this.spinning = true;
+    this._anim = { kind: 'nudge', from, to: from + delta, delay, duration, elapsed: 0 };
+  }
+
   /** Move one symbol down - the nudge. */
   nudge(duration = 0.34) {
     const from = this.angle;

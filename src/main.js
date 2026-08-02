@@ -39,6 +39,9 @@ let spinnerLive = false;
 // bonus round tuning
 // ---------------------------------------------------------------------------
 
+/** What the 5x7 face fits across the 96-dot panel; past this, stack it small. */
+const MATRIX_LINE_CHARS = 16;
+
 /**
  * How far the reels slow while the last of them decide the bonus, and how much
  * longer they run for. Tuned against the clock: the tease lands at about four
@@ -61,6 +64,12 @@ const SPINNER_STEP = 0.6;
 const SPINNER_STEP_MIN = 0.18;
 /** A player who never presses still gets paid, on whatever is showing. */
 const SPINNER_TIMEOUT = 12000;
+/**
+ * Walking the drums onto the prize is the payoff, so it is unhurried: each one
+ * takes about a second and they go one after another rather than together.
+ */
+const SPINNER_LAND_TIME = 1.1;
+const SPINNER_LAND_STAGGER = 0.42;
 
 // ---------------------------------------------------------------------------
 // attract mode
@@ -319,6 +328,9 @@ async function playRound() {
   setForcedSeed(null);
 
   const wasFree = machine.inFreeSpins;
+  // `spin` clears the hold flags as it consumes them, so they have to be read
+  // first: a held reel is not respun at all below.
+  const held = machine.heldReels.slice();
   const outcome = machine.spin(gameNumber);
   if (!outcome) return;
 
@@ -349,15 +361,24 @@ async function playRound() {
   // reel 5 there is nothing left to watch, so there is nothing to tease.
   const teaseFrom = bonusTeaseFrom(bonusByReel);
 
+  // A held reel keeps the symbols it already shows. It used to be respun onto
+  // the same stop, which is correct but reads as a reel that ignored the hold.
+  const spun = [];
   for (let i = 0; i < REEL_COUNT; i++) {
+    // Scatters already showing to the left of this reel, counted before it is
+    // skipped so a held reel still feeds the anticipation it is part of.
+    const ahead = running;
+    running += scatterByReel[i];
+    if (held[i]) continue;
+
     let duration = 1.5 + i * 0.3;
-    if (i >= 2 && running >= 2) {
+    if (i >= 2 && ahead >= 2) {
       duration += 1.5;
       anticipated = true;
     }
     if (teaseFrom >= 0 && i >= teaseFrom) duration += TEASE_EXTRA_SPIN;
     stage.reels[i].spinTo(outcome.stops[i], { delay: i * 0.13, duration });
-    running += scatterByReel[i];
+    spun.push(i);
   }
 
   if (anticipated) {
@@ -367,21 +388,23 @@ async function playRound() {
 
   // Click each drum as it lands, and start the tease off the reels themselves
   // rather than a timer - slow motion changes when they land, so anything on a
-  // clock would drift out of step with what the player is watching.
-  let landed = 0;
+  // clock would drift out of step with what the player is watching. Held reels
+  // are idle from the outset, so both are asked about the reels by name rather
+  // than counted: a held reel neither clicks nor delays the tease behind it.
+  const clicked = new Set();
   let teasing = false;
   await waitUntil(() => {
-    const stopped = stage.reels.filter((r) => r.isIdle).length;
-    while (landed < stopped) {
-      audio.reelStop(landed);
+    for (const i of spun) {
+      if (clicked.has(i) || !stage.reels[i].isIdle) continue;
+      clicked.add(i);
+      audio.reelStop(clicked.size - 1);
       stage.bump(0.06);
-      landed++;
     }
-    if (teaseFrom >= 0 && !teasing && stopped >= teaseFrom) {
+    if (teaseFrom >= 0 && !teasing && stage.reels.slice(0, teaseFrom).every((r) => r.isIdle)) {
       teasing = true;
       startBonusTease(teaseFrom);
     }
-    return stopped === REEL_COUNT;
+    return stage.reels.every((r) => r.isIdle);
   });
 
   if (teasing) await endBonusTease(outcome);
@@ -527,18 +550,43 @@ async function runWinnerSpinner(bonus) {
   }
   spinnerLive = false;
 
+  // Walk the drums onto the combination that was showing when they pressed, each
+  // taking whichever way round reaches its symbol first. The board then scores
+  // itself: the prize is on the reels, not just on the display.
   const prize = prizes[spinnerIndex];
-  machine.awardBonus(prize);
-  stage.reels.forEach((reel, i) => reel.spinTo(machine.outcome.stops[i], { duration: 0.8 + i * 0.1, extraTurns: 0 }));
+  const stops = prize.stops;
+  audio.feature();
+  stage.matrix.clearQueue();
+  stage.matrix.show(`YOU TOOK\n${comboText(prize)}`, {
+    mode: 'stack', color: PALETTE.gold, hold: 3.4, border: 'party', priority: 3,
+  });
+  stage.reels.forEach((reel, i) => reel.settleTo(stops[i], {
+    delay: i * SPINNER_LAND_STAGGER,
+    duration: SPINNER_LAND_TIME,
+  }));
 
+  let landed = 0;
+  await waitUntil(() => {
+    const stopped = stage.reels.filter((r) => r.isIdle).length;
+    while (landed < stopped) {
+      audio.reelStop(landed);
+      stage.bump(0.07);
+      landed++;
+    }
+    return stopped === REEL_COUNT;
+  });
+
+  machine.applyBonusStops(stops);
   audio.bigWin();
   stage.pulse(1.6);
   stage.matrix.burst(120, PALETTE.gold);
-  stage.matrix.clearQueue();
-  stage.matrix.show(`YOU WIN ${prize.toFixed(2)}`, { mode: 'flash', color: PALETTE.gold, hold: 2.2, border: 'party', priority: 3 });
   syncUi();
-  await waitUntil(() => stage.reels.every((r) => r.isIdle));
-  await wait(1.4);
+  await wait(1.0);
+}
+
+/** "3 BELL", the combination itself rather than a bare sum of money. */
+function comboText(prize) {
+  return `${prize.count} ${SYMBOLS[prize.symbol].name.toUpperCase()}  ${prize.amount.toFixed(2)}`;
 }
 
 /** One prize on the matrix, held exactly as long as this step of the cycle. */
@@ -547,8 +595,8 @@ function showSpinnerPrize(prize, hold) {
   // old one back into the queue, and a cycle this long would otherwise leave a
   // pile of stale prizes to play out after the player has stopped.
   stage.matrix.clearQueue();
-  stage.matrix.show(`WIN ${prize.toFixed(2)}`, {
-    color: PALETTE.gold, hold, border: 'party', priority: 3,
+  stage.matrix.show(`${prize.count} ${SYMBOLS[prize.symbol].name.toUpperCase()}\n${prize.amount.toFixed(2)}`, {
+    mode: 'stack', color: PALETTE.gold, hold, border: 'party', priority: 3,
   });
 }
 
@@ -644,8 +692,11 @@ async function presentResult(result) {
     const w = wins[i];
     const def = SYMBOLS[w.symbol];
     stage.highlightCells(w.cells, def.color);
-    stage.matrix.show(`LINE ${w.line + 1}  ${w.count} ${def.name.toUpperCase()}  ${w.amount.toFixed(2)}`, {
-      color: PALETTE.gold, hold: 1.0, border: 'chase', priority: 1,
+    // Stacked: "LINE 20  5 DIAMOND  1000.00" is well past the sixteen characters
+    // the big face fits across the panel, and a win line wants reading at a
+    // glance rather than scrolling past.
+    stage.matrix.show(`LINE ${w.line + 1}  ${w.count} ${def.name.toUpperCase()}\n${w.amount.toFixed(2)}`, {
+      mode: 'stack', color: PALETTE.gold, hold: 1.0, border: 'chase', priority: 1,
     });
     audio.win(i);
     stage.pulse(0.4);
@@ -674,9 +725,7 @@ async function presentResult(result) {
       stage.matrix.show(label, { mode: 'rainbow', hold: 1.4, border: 'party', priority: 2 });
     }
     await countUp(result.win, multiple >= 15 ? 1.6 : 0.9);
-    stage.matrix.show(`${label} ${result.win.toFixed(2)}`, {
-      color: PALETTE.gold, mode: multiple >= 15 ? 'rainbow' : 'static', hold: 1.6, border: 'party', priority: 1,
-    });
+    showTotal(label, result.win, { color: PALETTE.gold, mode: multiple >= 15 ? 'rainbow' : 'static', hold: 1.6, border: 'party', priority: 1 });
     hud.flashWin();
   }
 
@@ -694,6 +743,21 @@ async function presentResult(result) {
   if (result.freeSpinsEnded) await announceFreeSpinTotal(result);
 
   await wait(skipRequested ? 0 : 0.5);
+}
+
+/**
+ * A label and an amount, kept on one line while it fits so a big win still gets
+ * the full-size rainbow treatment, and stacked small once it would run off the
+ * ends - which a five-figure win on a high stake does.
+ */
+function showTotal(label, amount, opts) {
+  const money = amount.toFixed(2);
+  const oneLine = `${label} ${money}`;
+  if (oneLine.length <= MATRIX_LINE_CHARS) {
+    stage.matrix.show(oneLine, opts);
+    return;
+  }
+  stage.matrix.show(`${label}\n${money}`, { ...opts, mode: 'stack' });
 }
 
 async function announceFreeSpinTotal(result) {

@@ -42,9 +42,11 @@ to right on adjacent reels, on played lines only.
   motion under a camera push-in; if the third never arrives, the machine says so.
   The round is one of three, drawn from the game number:
   - **Free spins** — 3 or 4, played out at the usual triple multiplier.
-  - **Winner spinner** — prizes cycle and tighten; press **Collect** to take the
-    one showing. The stop is genuinely yours, so the prize ladder is what bounds
-    the round rather than a predetermined result.
+  - **Winner spinner** — winning combinations cycle and tighten; press
+    **Collect** to take the one showing, and the drums walk onto it, each going
+    whichever way round reaches its symbol first. The stop is genuinely yours, so
+    the ladder is what bounds the round rather than a predetermined result. Every
+    rung is a real board that pays exactly what it advertised.
   - **Big win** — the reels spin straight to five of a kind on the centre line.
 - **Nudges** are offered on some losing spins. Pick reels to step down one symbol
   at a time; the display shows what the board is worth as you go.
@@ -84,8 +86,8 @@ their free spins and reports RTP, hit rate and feature frequency. Current model:
 
 | | |
 | --- | --- |
-| RTP | ~96.5% |
-| RTP ceiling | ~97.9% |
+| RTP | ~96.4% |
+| RTP ceiling | ~97.7% |
 | Hit rate | ~50% |
 | Free spins | ~1 in 140 spins |
 | Bonus round | ~1 in 140 spins |
@@ -121,6 +123,7 @@ src/
     cabinet.js     shroud, bezel, marquee, button deck, neon, win frames
     dotmatrix.js   particle dot matrix display
     font5x7.js     bitmap font for the marquee
+    font4x5.js     the small face, for text stacked over two lines
   ui/hud.js        DOM overlay
   audio.js         synthesised sound, no assets
   main.js          round flow tying it together
