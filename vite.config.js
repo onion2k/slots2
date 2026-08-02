@@ -41,9 +41,43 @@ function precompress() {
   };
 }
 
+/**
+ * Fold the stylesheet into the document.
+ *
+ * The whole sheet is ~3 kB gzipped, so as bytes it is noise - but as a `<link>`
+ * it is a render-blocking request, and on a cold connection that is a round trip
+ * the page cannot paint through. Inlining costs nothing measurable locally and
+ * removes one blocking hop everywhere else.
+ */
+function inlineCss() {
+  return {
+    name: 'inline-css',
+    apply: 'build',
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      const sheets = Object.values(bundle).filter((a) => a.type === 'asset' && a.fileName.endsWith('.css'));
+      if (!sheets.length) return;
+      const html = Object.values(bundle).find((a) => a.fileName.endsWith('.html'));
+      if (!html) return;
+
+      let source = html.source;
+      for (const sheet of sheets) {
+        source = source.replace(
+          new RegExp(`\\s*<link[^>]+href="[^"]*${sheet.fileName.split('/').pop()}"[^>]*>`),
+          `\n    <style>${sheet.source}</style>`,
+        );
+        delete bundle[sheet.fileName];
+      }
+      html.source = source;
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [precompress()],
+  plugins: [inlineCss(), precompress()],
   build: {
     target: 'esnext',
+    // One stylesheet to fold in rather than one per chunk.
+    cssCodeSplit: false,
   },
 });

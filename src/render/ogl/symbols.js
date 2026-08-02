@@ -6,12 +6,12 @@
  * bounds and applies the same centre-and-fit that the three version does.
  */
 
-import { Transform, Geometry } from 'ogl';
+import { Transform } from 'ogl';
 import { SYM, SYMBOLS } from '../../game/symbols.js';
 import {
   extrudePolygon, lathe, roundedBox, sphere, cylinder, torus, starOutline,
 } from './geometry.js';
-import { createMaterialCache, materialMesh } from './material.js';
+import { createGeometryCache, createMaterialCache, materialMesh } from './material.js';
 
 // Matching three's EXTRUDE options, which is where the edge catch-lights come from.
 const BEVEL = { size: 0.035, thickness: 0.035, segments: 3 };
@@ -28,13 +28,6 @@ const glossy = (color, emissive, emissiveIntensity = 0.45) => ({
   color, emissive, metalness: 0, roughness: 0.2, emissiveIntensity, opacity: 1,
 });
 
-function geometryCache(gl) {
-  const cache = new Map();
-  return (key, make) => {
-    if (!cache.has(key)) cache.set(key, new Geometry(gl, make()));
-    return cache.get(key);
-  };
-}
 
 // --- part lists per symbol -------------------------------------------------
 
@@ -227,7 +220,7 @@ function partBounds(parts) {
 
 export function createSymbolFactory(gl, lightUniforms) {
   const material = createMaterialCache(gl, lightUniforms);
-  const geo = geometryCache(gl);
+  const geo = createGeometryCache(gl);
   const specs = new Map();
 
   return function createSymbol(id, parent) {

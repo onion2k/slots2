@@ -3,11 +3,11 @@
  * the light tubes that give the bloom pass something to chew on.
  */
 
-import { Transform, Geometry } from 'ogl';
+import { Transform } from 'ogl';
 import { REEL_COUNT, ROW_COUNT } from '../../game/symbols.js';
 import { CELL_HEIGHT, REEL_WIDTH } from './reel.js';
 import { box, cylinder, sphere, roundedBox, plane } from './geometry.js';
-import { materialMesh } from './material.js';
+import { createGeometryCache, materialMesh } from './material.js';
 
 export const WINDOW_HALF_W = (REEL_COUNT * REEL_WIDTH) / 2;
 // One extra cell of height, split half above and half below the payline rows,
@@ -42,7 +42,7 @@ function neonMaterial(material, color, intensity = 3.2) {
  * and right of the hole. Our extruder cannot punch holes, and this is simpler
  * than the original shape-with-hole geometry anyway.
  */
-function frameBoxes(gl, mat, outerW, outerH, holeW, holeH, depth) {
+function frameBoxes(gl, geo, mat, outerW, outerH, holeW, holeH, depth) {
   const topH = (outerH - holeH) / 2;
   const sideW = (outerW - holeW) / 2;
   const parts = [];
@@ -51,7 +51,11 @@ function frameBoxes(gl, mat, outerW, outerH, holeW, holeH, depth) {
     // this the negative extent builds an inside-out box, which reads as a stray
     // dark wedge poking out of the frame.
     if (w <= 0 || h <= 0) return;
-    const mesh = materialMesh(gl, new Geometry(gl, box(w, h, depth)), mat);
+    // Keyed by the box itself, not by which frame asked for it: opposite sides
+    // of one frame are the same box, and so is every one of the fifteen win
+    // frames. Keying on the caller instead would share the wrong mesh the first
+    // time two frames of different sizes passed the same name.
+    const mesh = materialMesh(gl, geo(`box:${w.toFixed(4)}:${h.toFixed(4)}:${depth}`, () => box(w, h, depth)), mat);
     mesh.position.set(x, y, 0);
     parts.push(mesh);
   };
@@ -66,6 +70,7 @@ export function buildCabinet({ gl, material, drumRadius }) {
   const group = new Transform();
   const interactive = [];
   const neonParts = [];
+  const geo = createGeometryCache(gl);
 
   // Chrome is deliberately rough: a near-mirror finish throws specular
   // highlights far above the bloom threshold and washes the whole frame out.
@@ -87,19 +92,19 @@ export function buildCabinet({ gl, material, drumRadius }) {
   const halfW = WINDOW_HALF_W + 0.6;
   const halfH = drumRadius + 0.8;
 
-  const planeGeo = (w, h) => new Geometry(gl, plane(w, h));
-  const back = materialMesh(gl, planeGeo(halfW * 2, halfH * 2), shroudMat);
+  const planeGeo = (key, w, h) => geo(key, () => plane(w, h));
+  const back = materialMesh(gl, planeGeo('shroud-back', halfW * 2, halfH * 2), shroudMat);
   back.position.z = -depth;
-  const top = materialMesh(gl, planeGeo(halfW * 2, depth), shroudMat);
+  const top = materialMesh(gl, planeGeo('shroud-cap', halfW * 2, depth), shroudMat);
   top.rotation.x = Math.PI / 2;
   top.position.set(0, halfH, -depth / 2);
-  const bottom = materialMesh(gl, planeGeo(halfW * 2, depth), shroudMat);
+  const bottom = materialMesh(gl, planeGeo('shroud-cap', halfW * 2, depth), shroudMat);
   bottom.rotation.x = Math.PI / 2;
   bottom.position.set(0, -halfH, -depth / 2);
-  const left = materialMesh(gl, planeGeo(depth, halfH * 2), shroudMat);
+  const left = materialMesh(gl, planeGeo('shroud-side', depth, halfH * 2), shroudMat);
   left.rotation.y = Math.PI / 2;
   left.position.set(-halfW, 0, -depth / 2);
-  const right = materialMesh(gl, planeGeo(depth, halfH * 2), shroudMat);
+  const right = materialMesh(gl, planeGeo('shroud-side', depth, halfH * 2), shroudMat);
   right.rotation.y = Math.PI / 2;
   right.position.set(halfW, 0, -depth / 2);
   for (const m of [back, top, bottom, left, right]) m.setParent(shroud);
@@ -112,13 +117,13 @@ export function buildCabinet({ gl, material, drumRadius }) {
   const FASCIA_OVERLAP = 0.92;
   const fasciaOuterW = outerW + 0.2;
   const fasciaOuterH = WINDOW_HALF_H * 2 + FASCIA_OVERLAP * 2;
-  const fascia = frameBoxes(gl, shell, fasciaOuterW, fasciaOuterH, WINDOW_HALF_W * 2, WINDOW_HALF_H * 2, 0.2);
+  const fascia = frameBoxes(gl, geo, shell, fasciaOuterW, fasciaOuterH, WINDOW_HALF_W * 2, WINDOW_HALF_H * 2, 0.2);
   for (const m of fascia) { m.position.z += bezelZ - 0.14; m.setParent(group); }
 
   // Reel dividers.
   for (let i = 1; i < REEL_COUNT; i++) {
     const x = (i - REEL_COUNT / 2) * REEL_WIDTH;
-    const div = materialMesh(gl, new Geometry(gl, roundedBox(0.05, WINDOW_HALF_H * 2, 0.32, 0.02)), darkMetal);
+    const div = materialMesh(gl, geo('divider', () => roundedBox(0.05, WINDOW_HALF_H * 2, 0.32, 0.02)), darkMetal);
     div.position.set(x, 0, bezelZ - 0.02);
     div.setParent(group);
   }
@@ -140,7 +145,7 @@ export function buildCabinet({ gl, material, drumRadius }) {
     { len: tubeSpanH, x: tubeSpanW / 2, y: 0, rot: [0, 0, 0], mat: tubeMatB },
   ];
   for (const t of tubeDefs) {
-    const tube = materialMesh(gl, new Geometry(gl, cylinder(tubeR, tubeR, t.len, 12)), t.mat);
+    const tube = materialMesh(gl, geo(`tube-${t.len.toFixed(3)}`, () => cylinder(tubeR, tubeR, t.len, 12)), t.mat);
     tube.rotation.set(...t.rot);
     tube.position.set(t.x, t.y, bezelZ + 0.2);
     tube.setParent(group);
@@ -149,12 +154,12 @@ export function buildCabinet({ gl, material, drumRadius }) {
 
   // --- side wings ---------------------------------------------------------
   for (const sign of [-1, 1]) {
-    const wing = materialMesh(gl, new Geometry(gl, roundedBox(0.55, outerH + 1.6, 2.6, 0.12)), shell);
+    const wing = materialMesh(gl, geo('wing', () => roundedBox(0.55, outerH + 1.6, 2.6, 0.12)), shell);
     wing.position.set(sign * (outerW / 2 + 0.2), -0.3, bezelZ - 1.0);
     wing.setParent(group);
 
     const stripMat = neonMaterial(material, sign < 0 ? 0xff2bd6 : 0x00e5ff, 1.35);
-    const strip = materialMesh(gl, new Geometry(gl, box(0.1, outerH + 1.0, 0.1)), stripMat);
+    const strip = materialMesh(gl, geo('wing-strip', () => box(0.1, outerH + 1.0, 0.1)), stripMat);
     strip.position.set(sign * (outerW / 2 + 0.2), -0.3, bezelZ + 0.35);
     strip.setParent(group);
     neonParts.push(strip);
@@ -166,11 +171,11 @@ export function buildCabinet({ gl, material, drumRadius }) {
   // A frame, not a plate - no backing box, so nothing sits above the dot
   // matrix but the chrome lip and the bulb chase.
   const lipOuterW = outerW + 1.0, lipOuterH = 2.0;
-  const housingLip = frameBoxes(gl, chrome, lipOuterW, lipOuterH, MATRIX_WINDOW_W, MATRIX_WINDOW_H, 0.14);
+  const housingLip = frameBoxes(gl, geo, chrome, lipOuterW, lipOuterH, MATRIX_WINDOW_W, MATRIX_WINDOW_H, 0.14);
   for (const m of housingLip) { m.position.y += marqueeY; m.position.z += bezelZ + 0.22; m.setParent(group); }
 
   const topTubeMat = neonMaterial(material, 0xffc400, 1.6);
-  const topTube = materialMesh(gl, new Geometry(gl, cylinder(0.055, 0.055, outerW + 0.9, 12)), topTubeMat);
+  const topTube = materialMesh(gl, geo('marquee-tube', () => cylinder(0.055, 0.055, outerW + 0.9, 12)), topTubeMat);
   topTube.rotation.z = Math.PI / 2;
   topTube.position.set(0, marqueeY + 1.02, bezelZ + 0.25);
   topTube.setParent(group);
@@ -185,7 +190,7 @@ export function buildCabinet({ gl, material, drumRadius }) {
     dim: neonMaterial(material, 0xfff0c0, 0.15),
   };
   const bulbs = [];
-  const bulbGeo = new Geometry(gl, sphere(0.07, 10, 8));
+  const bulbGeo = geo('bulb', () => sphere(0.07, 10, 8));
   const bulbCount = 26;
   for (let i = 0; i < bulbCount; i++) {
     const t = i / bulbCount;
@@ -207,17 +212,17 @@ export function buildCabinet({ gl, material, drumRadius }) {
   // --- button deck --------------------------------------------------------
   const deck = new Transform();
   const deckY = -outerH / 2 - 0.92;
-  const deckPlate = materialMesh(gl, new Geometry(gl, roundedBox(outerW + 0.5, 1.45, 0.5, 0.12)), darkMetal);
+  const deckPlate = materialMesh(gl, geo('deck-plate', () => roundedBox(outerW + 0.5, 1.45, 0.5, 0.12)), darkMetal);
   deckPlate.setParent(deck);
 
-  const deckEdge = materialMesh(gl, new Geometry(gl, roundedBox(outerW + 0.6, 0.12, 0.6, 0.05)), chrome);
+  const deckEdge = materialMesh(gl, geo('deck-edge', () => roundedBox(outerW + 0.6, 0.12, 0.6, 0.05)), chrome);
   deckEdge.position.set(0, 0.75, 0.05);
   deckEdge.setParent(deck);
 
   const buttons = [];
   const makeButton = (name, x, y, radius, colorHex) => {
     const holder = new Transform();
-    const rim = materialMesh(gl, new Geometry(gl, cylinder(radius + 0.05, radius + 0.06, 0.12, 28)), chrome);
+    const rim = materialMesh(gl, geo(`btn-rim-${radius}`, () => cylinder(radius + 0.05, radius + 0.06, 0.12, 28)), chrome);
     rim.rotation.x = Math.PI / 2;
     rim.setParent(holder);
 
@@ -229,7 +234,7 @@ export function buildCabinet({ gl, material, drumRadius }) {
       { color: colorHex, emissive: colorHex, emissiveIntensity: 0.35, metalness: 0.35, roughness: 0.3, opacity: 0.95 },
       { cullFace: gl.BACK },
     );
-    const cap = materialMesh(gl, new Geometry(gl, cylinder(radius, radius * 0.94, 0.16, 28)), capMaterial);
+    const cap = materialMesh(gl, geo(`btn-cap-${radius}`, () => cylinder(radius, radius * 0.94, 0.16, 28)), capMaterial);
     cap.rotation.x = Math.PI / 2;
     cap.position.z = 0.08;
     cap.setParent(holder);
@@ -239,7 +244,7 @@ export function buildCabinet({ gl, material, drumRadius }) {
     // the button pitch so neighbouring discs never overlap and steal the pick.
     // OGL's raycaster does not skip invisible meshes, and the renderer skips
     // drawing them, so this costs no draw call.
-    const hit = materialMesh(gl, new Geometry(gl, cylinder(radius * 1.45, radius * 1.45, 0.3, 12)), chrome);
+    const hit = materialMesh(gl, geo(`btn-hit-${radius}`, () => cylinder(radius * 1.45, radius * 1.45, 0.3, 12)), chrome);
     hit.rotation.x = Math.PI / 2;
     hit.position.z = 0.08;
     hit.visible = false;
@@ -266,12 +271,12 @@ export function buildCabinet({ gl, material, drumRadius }) {
   deck.setParent(group);
 
   // --- plinth -------------------------------------------------------------
-  const plinth = materialMesh(gl, new Geometry(gl, roundedBox(outerW + 1.4, 2.4, 2.2, 0.18)), shell);
+  const plinth = materialMesh(gl, geo('plinth', () => roundedBox(outerW + 1.4, 2.4, 2.2, 0.18)), shell);
   plinth.position.set(0, deckY - 2.0, bezelZ - 0.7);
   plinth.setParent(group);
 
   const plinthGlowMat = neonMaterial(material, 0x00e5ff, 0.9);
-  const plinthGlow = materialMesh(gl, new Geometry(gl, box(outerW + 1.0, 0.1, 0.1)), plinthGlowMat);
+  const plinthGlow = materialMesh(gl, geo('plinth-glow', () => box(outerW + 1.0, 0.1, 0.1)), plinthGlowMat);
   plinthGlow.position.set(0, deckY - 1.1, bezelZ + 0.45);
   plinthGlow.setParent(group);
   neonParts.push(plinthGlow);
@@ -290,7 +295,9 @@ export function buildCabinet({ gl, material, drumRadius }) {
     frames.push([]);
     for (let row = 0; row < ROW_COUNT; row++) {
       const holder = new Transform();
-      const parts = frameBoxes(gl, frameMaterial, fw, fh, fw - fth * 2, fh - fth * 2, 0.04);
+      // Every cell's frame is the same size, so all fifteen share one pair of
+      // boxes rather than tessellating sixty.
+      const parts = frameBoxes(gl, geo, frameMaterial, fw, fh, fw - fth * 2, fh - fth * 2, 0.04);
       for (const m of parts) m.setParent(holder);
       const p = cellPosition(reel, row);
       holder.position.set(p.x, p.y, 0.46);
