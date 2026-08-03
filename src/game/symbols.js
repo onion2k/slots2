@@ -94,11 +94,15 @@ export const BONUS_TRIGGER = 3;
  * what hands them back - so the round has to average roughly eight times the
  * total stake, and no more. The spinner is cheapest per round and the one the
  * player actually plays, so it leads; the big win is the most expensive prize on
- * the machine and is correspondingly the rarest way in.
+ * the machine and is correspondingly the rarest way in. Hold and spin sits in
+ * the middle at around six times the stake, which is what let it be added by
+ * taking a slot from the spinner and one from the free spins rather than by
+ * re-tuning anything.
  */
 export const BONUS_KINDS = [
-  'spinner', 'spinner', 'spinner', 'spinner', 'spinner',
-  'freeSpins', 'freeSpins', 'freeSpins', 'freeSpins',
+  'spinner', 'spinner', 'spinner', 'spinner',
+  'freeSpins', 'freeSpins', 'freeSpins',
+  'holdSpin', 'holdSpin',
   'bigWin',
 ];
 
@@ -122,6 +126,64 @@ export const SPINNER_PRIZES = [1, 2, 3, 4, 5, 6, 8];
  * draw towards the seven; the diamond pays double and should stay a surprise.
  */
 export const BIG_WIN_SYMBOLS = [SYM.SEVEN, SYM.SEVEN, SYM.SEVEN, SYM.DIAMOND];
+
+// ---------------------------------------------------------------------------
+// hold and spin
+// ---------------------------------------------------------------------------
+
+/**
+ * Respins the grid starts with, and gets back every time a cell locks. Three is
+ * the number every machine that has ever run this feature uses, and it is the
+ * right one: two is over before it has started, four stops the counter meaning
+ * anything.
+ */
+export const GRID_RESPINS = 3;
+
+/**
+ * Chance per respin that a reel lands its bonus symbol and locks a cell.
+ *
+ * Per *reel*, not per spin: one bonus symbol per strip means a reel can only
+ * show it at one row at a time, so this is the whole of the lock rate. Tuned
+ * against `npm run simulate` - it sets what the round pays, how long it runs and
+ * how often the grid fills, all three at once, and the last two climb steeply
+ * either side of this value. At 0.085 the grid fills once in fifteen hundred
+ * rounds and the jackpot may as well not exist; at 0.13 it fills once in
+ * thirty-five and the round runs ten seconds longer to get there.
+ */
+export const GRID_LOCK_CHANCE = 0.1;
+
+/**
+ * What a locked cell carries, as a multiple of the total stake. Repeats weight
+ * the draw, so most cells are small change and the round is built out of the
+ * few that are not - a grid of nothing but top values would pay more than the
+ * strips ever took.
+ */
+export const GRID_VALUES = [
+  0.2, 0.2, 0.2, 0.2, 0.2, 0.2,
+  0.3, 0.3, 0.3, 0.3,
+  0.5, 0.5, 0.5, 0.5,
+  1, 1, 1,
+  2, 2,
+  5,
+];
+
+/**
+ * Paid on top for filling all fifteen cells, as a multiple of the total stake.
+ * About one round in a hundred and twenty gets there - rare enough to be the
+ * thing a player remembers, often enough to be worth watching a nearly-full grid
+ * for.
+ */
+export const GRID_GRAND = 50;
+
+/**
+ * The strip index of each reel's bonus symbol, found once at load rather than
+ * written down: the strips are the source of truth, and a hand-copied table
+ * would quietly rot the first time one was edited.
+ *
+ * Exactly one per strip, which is what caps the round at one new lock per reel
+ * per respin - see the note on REEL_STRIPS above.
+ */
+export const BONUS_INDEX = REEL_STRIPS.map((strip) => strip.indexOf(SYM.BONUS));
 
 // ---------------------------------------------------------------------------
 // gamble

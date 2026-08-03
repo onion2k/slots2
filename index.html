@@ -42,6 +42,17 @@
         <span class="feature-note" id="f-gamble-note">Call the card to double it</span>
       </div>
 
+      <!-- The grid pot floats alongside the other two: it runs for the length of
+           a bonus round and must not reflow the feature column when it appears.
+           It shares the spot with the nudge and gamble cards, none of which can
+           be on screen during a bonus round. Read-only - the round plays itself,
+           and the plaques on the reels are the real display. -->
+      <div class="feature feature-grid feature-float" id="f-grid" hidden>
+        <span class="feature-title">Hold &amp; spin</span>
+        <span class="feature-value" id="f-grid-value">0.00</span>
+        <span class="feature-note" id="f-grid-note">3 respins left</span>
+      </div>
+
       <!-- Split into two clusters so the cabinet's own 3D button deck stays
            visible and clickable through the gap in the middle. -->
       <footer class="hud-bottom">

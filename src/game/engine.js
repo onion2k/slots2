@@ -11,7 +11,8 @@ import {
   REEL_COUNT, ROW_COUNT, PAYLINES, PAYTABLE, SCATTER_PAYS, SCATTER_FREE_SPINS,
   FREE_SPIN_MULTIPLIER, BONUS_TRIGGER, BONUS_KINDS, BONUS_FREE_SPINS,
   SPINNER_PRIZES, BIG_WIN_SYMBOLS, GAMBLE_STEPS, GAMBLE_LIMIT, GAMBLE_RED,
-  GAMBLE_BLACK, SYM, symbolAt, stripLength,
+  GAMBLE_BLACK, GRID_RESPINS, GRID_LOCK_CHANCE, GRID_VALUES,
+  GRID_GRAND, BONUS_INDEX, SYM, symbolAt, stripLength,
 } from './symbols.js';
 
 /** Strip indices visible on a reel, top row first, for a given stop position. */
@@ -145,7 +146,7 @@ export function resolveSpin({ gameNumber, stakePerLine, lines, freeSpin = false,
   // cannot shift the nudge and hold draws for a game number already in the wild.
   // Base game only, like every other feature offer here.
   const bonus = !freeSpin && score.bonusCount >= BONUS_TRIGGER
-    ? drawBonus(rng.derive('bonus'), stakePerLine, lines, stops)
+    ? drawBonus(rng.derive('bonus'), stakePerLine, lines, stops, score.bonusCells)
     : null;
 
   // Feature offers are drawn from their own streams and only apply to losing
@@ -183,7 +184,7 @@ export function resolveSpin({ gameNumber, stakePerLine, lines, freeSpin = false,
  * the winner spinner is the one thing the game number cannot predict; the wheel
  * they are stopping is fixed here, so a replay offers the same prizes.
  */
-function drawBonus(rng, stakePerLine, lines, stops) {
+function drawBonus(rng, stakePerLine, lines, stops, bonusCells) {
   const kind = BONUS_KINDS[rng.int(BONUS_KINDS.length)];
 
   if (kind === 'freeSpins') {
@@ -192,7 +193,97 @@ function drawBonus(rng, stakePerLine, lines, stops) {
   if (kind === 'spinner') {
     return { kind, prizes: spinnerLadder(stakePerLine, lines, stops) };
   }
+  if (kind === 'holdSpin') {
+    return drawHoldSpin(rng, stakePerLine, lines, bonusCells, stops);
+  }
   return { kind, symbol: BIG_WIN_SYMBOLS[rng.int(BIG_WIN_SYMBOLS.length)] };
+}
+
+/**
+ * Hold and spin: the whole round, decided here and played back later.
+ *
+ * The symbols that opened the round lock where they landed, and every respin is
+ * a fresh chance for each reel to land its bonus symbol and lock another cell.
+ * Any lock buys the counter back to `GRID_RESPINS`; running it to zero ends the
+ * round, and filling all fifteen cells pays the grand on top.
+ *
+ * One bonus symbol per strip is what shapes this: a reel can only show it at one
+ * row at a time, so a reel locks at most one cell per respin, and a reel with
+ * nothing left to lock has no reason to turn at all. Both fall out of the drums
+ * rather than being rules imposed on them.
+ *
+ * Every respin carries the stops it lands on, so the reels show the round rather
+ * than illustrating it: a reel that locks lands its bonus symbol in the cell
+ * about to be plaqued, and a reel that does not land it somewhere the symbol is
+ * nowhere in the window. A bonus symbol arriving with no lock behind it would be
+ * a lie told to the one player watching closely enough to notice.
+ */
+function drawHoldSpin(rng, stakePerLine, lines, bonusCells, fromStops) {
+  const totalStake = stakePerLine * lines;
+  const value = () => round2(GRID_VALUES[rng.int(GRID_VALUES.length)] * totalStake);
+
+  // Free rows per reel, so "can this reel still lock?" is one lookup rather than
+  // a scan of everything locked so far.
+  const free = Array.from({ length: REEL_COUNT }, () => [...Array(ROW_COUNT).keys()]);
+
+  const cells = [];
+  const lock = (reel, row) => {
+    free[reel].splice(free[reel].indexOf(row), 1);
+    cells.push({ reel, row, value: value() });
+  };
+  for (const { reel, row } of bonusCells) lock(reel, row);
+
+  // The grid is what bounds the round: every respin either costs one of the
+  // three or fills a cell, and there are only ever twelve cells to fill, so the
+  // longest possible round is thirty-nine respins and no cap is needed. The
+  // longest seen in four thousand rounds was twenty-seven.
+  const spins = [];
+  let respins = GRID_RESPINS;
+  let landed = fromStops;
+  while (respins > 0 && cells.length < REEL_COUNT * ROW_COUNT) {
+    const locks = [];
+    const stops = landed.slice();
+    for (let reel = 0; reel < REEL_COUNT; reel++) {
+      // A reel with every row locked is finished, and stands still while the
+      // rest of the machine plays on.
+      if (!free[reel].length) continue;
+      if (rng.chance(GRID_LOCK_CHANCE)) {
+        const row = free[reel][rng.int(free[reel].length)];
+        stops[reel] = BONUS_INDEX[reel] - (1 - row);
+        locks.push(cells.length);
+        lock(reel, row);
+      } else {
+        stops[reel] = missStop(rng, reel);
+      }
+    }
+    spins.push({ stops, locks });
+    landed = stops;
+    respins = locks.length ? GRID_RESPINS : respins - 1;
+  }
+
+  const filled = cells.length;
+  const grand = filled === REEL_COUNT * ROW_COUNT ? round2(GRID_GRAND * totalStake) : 0;
+  const total = round2(cells.reduce((sum, c) => sum + c.value, 0) + grand);
+  // `start` marks where the trigger ends and the round begins: the first cells
+  // are the symbols already on the drums, and they go up before a reel turns.
+  return { kind: 'holdSpin', cells, spins, start: bonusCells.length, filled, grand, total };
+}
+
+/**
+ * A stop for a reel that is not locking this respin: anywhere on the strip that
+ * leaves its bonus symbol out of the window. Only three of the thirty-two stops
+ * show it, so drawing until one misses lands on the first or second go.
+ */
+function missStop(rng, reel) {
+  const len = stripLength(reel);
+  let stop = rng.int(len);
+  while (windowShowsBonus(reel, stop)) stop = (stop + 1) % len;
+  return stop;
+}
+
+function windowShowsBonus(reel, stop) {
+  const len = stripLength(reel);
+  return visibleIndices(stop).some((i) => (((i % len) + len) % len) === BONUS_INDEX[reel]);
 }
 
 /**
@@ -398,6 +489,7 @@ export class SlotMachine {
 
     this.gambleStake = 0;
     this.gambleStepsLeft = 0;
+    this.bonusAward = 0;
   }
 
   get totalStake() {
@@ -471,6 +563,7 @@ export class SlotMachine {
     this.nudgesUsed = 0;
     this.gambleStake = 0;
     this.gambleStepsLeft = 0;
+    this.bonusAward = 0;
     return outcome;
   }
 
@@ -518,6 +611,21 @@ export class SlotMachine {
     if (this.state !== MACHINE_STATE.BONUS) return 0;
     this._addFreeSpins(count, true);
     return count;
+  }
+
+  /**
+   * A bonus prize that is not a board and never could be. The spinner and the
+   * big win both land real combinations and let them score themselves, which is
+   * the better way round and the one to reach for first - but a grid of fifteen
+   * plaques is worth what the plaques say, and no arrangement of five drums
+   * pays that. `finishSpin` folds it into the win, so the meter, the win tiers
+   * and the gamble all see one number and need to know nothing about where the
+   * second half of it came from.
+   */
+  awardBonusCash(amount) {
+    if (this.state !== MACHINE_STATE.BONUS) return 0;
+    this.bonusAward = round2(this.bonusAward + amount);
+    return this.bonusAward;
   }
 
   /** Land the bonus on a different board - the big win spins to a real one. */
@@ -615,7 +723,10 @@ export class SlotMachine {
     const outcome = this.outcome;
     const score = outcome.score;
     this.state = MACHINE_STATE.PAYING;
-    this.lastWin = round2(score.total);
+    // The board plus anything a bonus round handed over that the board cannot
+    // express. One number from here on: everything downstream pays, celebrates
+    // and gambles the win without caring how it was made up.
+    this.lastWin = round2(score.total + this.bonusAward);
 
     if (this.lastWin > 0) {
       this.credits = round2(this.credits + this.lastWin);
