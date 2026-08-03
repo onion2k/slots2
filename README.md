@@ -42,13 +42,22 @@ to right on adjacent reels, on played lines only.
 - **Bonus** pays nothing on a line. Three anywhere opens the bonus round, about
   1 spin in 140. The second one to land drops the remaining reels into slow
   motion under a camera push-in; if the third never arrives, the machine says so.
-  The round is one of three, drawn from the game number:
+  The round is one of four, drawn from the game number:
   - **Free spins** — 3 or 4, played out at the usual triple multiplier.
   - **Winner spinner** — winning combinations cycle and tighten; press
     **Collect** to take the one showing, and the drums walk onto it, each going
     whichever way round reaches its symbol first. The stop is genuinely yours, so
     the ladder is what bounds the round rather than a predetermined result. Every
     rung is a real board that pays exactly what it advertised.
+  - **Hold and spin** — the three symbols that opened the round lock where they
+    landed, each carrying a cash prize, and you get three respins. Every bonus
+    symbol that lands locks a cell and buys the count back to three; run out and
+    the pot is yours, fill all fifteen and the **grand** pays ×50 the total bet on
+    top. One bonus symbol per strip means a reel can only lock one cell per
+    respin, and a reel with all three cells locked stops turning altogether — so
+    how close the grid is to full is written on the machine itself. A typical
+    round fills about seven cells; roughly one in a hundred and twenty fills the
+    grid.
   - **Big win** — the reels spin straight to five of a kind on the centre line.
 - **Nudges** are offered on some losing spins. Pick reels to step down one symbol
   at a time; the display shows what the board is worth as you go.
@@ -110,13 +119,13 @@ their free spins and reports RTP, hit rate and feature frequency. Current model:
 
 | | |
 | --- | --- |
-| RTP | ~96.4% |
-| RTP ceiling | ~97.7% |
+| RTP | ~96.0% |
+| RTP ceiling | ~97.0% |
 | Hit rate | ~50% |
 | Free spins | ~1 in 140 spins |
 | Bonus round | ~1 in 140 spins |
-| Nudge offers | ~10% of spins |
-| Hold offers | ~9% of spins |
+| Nudge offers | ~11% of spins |
+| Hold offers | ~10% of spins |
 
 RTP excludes the value of nudges and holds, which depend on how well the player
 uses them. The ceiling is the same run with the winner spinner stopped on its top
@@ -134,11 +143,20 @@ confirm the return really is 100% within sampling error.
 The bonus round is budgeted rather than tuned by feel. Putting a symbol that pays
 nothing on all five strips costs the base game about six points of RTP, so the
 round has to hand back roughly what the strips took — around eight times the
-total stake per bonus, spread across three kinds. `BONUS_KINDS` in
+total stake per bonus, spread across four kinds. `BONUS_KINDS` in
 [`symbols.js`](src/game/symbols.js) weights them: the spinner is cheapest per
 round and leads, the big win is the most expensive prize on the machine and is
 the rarest way in. Changing a prize table without re-running the simulation will
 put the machine over 100%; that is how the first cut of this feature came out.
+
+Hold and spin was added the same way, and paid for the same way: it sits at about
+six times the total stake per round, which is what the spinner and the guaranteed
+free spins average between them, so taking one weight from each left RTP where it
+was. Its three constants pull against each other — `GRID_LOCK_CHANCE` sets what
+the round pays, how long it runs *and* how often the grid fills, all at once, and
+the last two climb steeply either side of the chosen value — so the simulation
+reports the round's average and its fill rate directly rather than leaving them
+to be inferred from the RTP line.
 
 ## Layout
 
@@ -157,7 +175,8 @@ src/
     ogl/
       reel.js      one drum: geometry, spin/nudge animation
       symbols.js   3D model for each symbol
-      cabinet.js   shroud, bezel, marquee, button deck, neon, win frames
+      cabinet.js   shroud, bezel, marquee, button deck, neon, win frames,
+                   hold-and-spin plaques
       dotmatrix.js particle dot matrix display
       geometry.js  shared primitives, including the cabinet's own
       material.js  shared material and uniform setup

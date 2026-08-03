@@ -8,11 +8,11 @@
 import './style.css';
 
 import { PALETTE } from './render/palette.js';
-import { SlotMachine, stopsForFiveOfAKind } from './game/engine.js';
+import { SlotMachine, stopsForFiveOfAKind, round2 } from './game/engine.js';
 import { newGameNumber, formatGameNumber } from './game/rng.js';
 import {
   SYMBOLS, SYM, STAKE_OPTIONS, LINE_OPTIONS, REEL_COUNT, ROW_COUNT,
-  GAMBLE_RED, GAMBLE_BLACK,
+  GAMBLE_RED, GAMBLE_BLACK, GRID_RESPINS,
 } from './game/symbols.js';
 import { Hud } from './ui/hud.js';
 import { Audio } from './audio.js';
@@ -39,6 +39,10 @@ let spinnerIndex = 0;
 let spinnerStopped = false;
 /** True only while the winner spinner is cycling and waiting to be stopped. */
 let spinnerLive = false;
+/** Hold-and-spin state, for the feature card while the grid is running. */
+let gridPot = 0;
+let gridLocked = 0;
+let gridRespinsLeft = 0;
 /** Colour the player called this step, or null while the offer is still open. */
 let gambleChoice = null;
 let gambleTaken = false;
@@ -156,8 +160,31 @@ const TEASE_MESSAGE_HOLD = 6;
 const BONUS_TITLES = {
   freeSpins: 'Free spins',
   spinner: 'Winner spinner  -  stop it where you want it',
+  holdSpin: 'Hold and spin  -  fill the grid to win the grand',
   bigWin: 'Big win',
 };
+
+/**
+ * Hold and spin. The respins are short and the same length every time: the round
+ * runs to eight of them on average, and a spin that takes as long as a base game
+ * one would turn that into half a minute of watching drums.
+ */
+const GRID_SPIN_TIME = 0.85;
+const GRID_SPIN_STAGGER = 0.1;
+/** A beat on each new lock, so two landing together still read as two. */
+const GRID_LOCK_BEAT = 0.55;
+/**
+ * What a locked cell's plaque is tinted, by what it is worth as a multiple of
+ * the total stake. Read highest first, so the top rung takes the top colour -
+ * the point is that a player can see a good grid from across the room without
+ * reading a single number off it.
+ */
+const GRID_BANDS = [
+  { at: 5, color: 0xff2bd6 },
+  { at: 2, color: 0xffd54f },
+  { at: 1, color: 0x00e5ff },
+  { at: 0, color: 0xff5a1f },
+];
 /** Unrelated speeds again, so the spinner's drums do not turn as one block. */
 const SPINNER_SPEEDS = [0.26, 0.34, 0.2, 0.3, 0.4];
 /** Seconds a prize is shown for, tightening each step down to the floor. */
@@ -231,6 +258,7 @@ function enterAttract() {
   setForcedSeed(null);
 
   stage.clearHighlights();
+  stage.clearLockedCells();
   stage.matrix.clearQueue();
   stage.matrix.setIdleMessages(ATTRACT_MESSAGES);
   // Announced over the top of the attract loop, which takes back over once the
@@ -693,6 +721,7 @@ async function runBonusPhase(bonus) {
 
   if (bonus.kind === 'freeSpins') await runBonusFreeSpins(bonus);
   else if (bonus.kind === 'spinner') await runWinnerSpinner(bonus);
+  else if (bonus.kind === 'holdSpin') await runHoldAndSpin(bonus);
   else await runBigWin(bonus);
 
   mode = 'paying';
@@ -719,6 +748,118 @@ async function runBonusFreeSpins(bonus) {
   ]);
   syncUi();
   await wait(2.8);
+}
+
+/**
+ * Hold and spin: the grid round, played back from the schedule the game number
+ * drew. Nothing here decides anything - it reveals.
+ *
+ * Only the reels with a free cell turn. A reel whose three cells are all locked
+ * has nothing left to land and stands still, which is the clearest possible way
+ * of showing how close the grid is to full without saying a word about it.
+ */
+async function runHoldAndSpin(bonus) {
+  gridPot = 0;
+  gridLocked = 0;
+  gridRespinsLeft = GRID_RESPINS;
+  const free = Array.from({ length: REEL_COUNT }, () => ROW_COUNT);
+
+  // The symbols that opened the round are already sitting on the drums, so they
+  // are plaqued where they landed before anything moves.
+  for (const cell of bonus.cells.slice(0, bonus.start)) {
+    free[cell.reel]--;
+    await lockGridCell(cell);
+  }
+  stage.matrix.show(`${GRID_RESPINS} RESPINS`, { color: PALETTE.cyan, mode: 'flash', hold: 1.2, border: 'party', priority: 2 });
+  await wait(1.0);
+
+  for (const spin of bonus.spins) {
+    const turning = [];
+    for (let i = 0; i < REEL_COUNT; i++) {
+      if (free[i] <= 0) continue;
+      stage.reels[i].spinTo(spin.stops[i], { delay: i * GRID_SPIN_STAGGER, duration: GRID_SPIN_TIME, extraTurns: 1 });
+      turning.push(i);
+    }
+
+    const clicked = new Set();
+    await waitUntil(() => {
+      for (const i of turning) {
+        if (clicked.has(i) || !stage.reels[i].isIdle) continue;
+        clicked.add(i);
+        audio.reelStop(clicked.size - 1);
+        stage.bump(0.05);
+      }
+      return turning.every((i) => stage.reels[i].isIdle);
+    });
+
+    for (const index of spin.locks) {
+      const cell = bonus.cells[index];
+      free[cell.reel]--;
+      await lockGridCell(cell);
+    }
+
+    // A lock buys the counter back; anything else spends one of it.
+    gridRespinsLeft = spin.locks.length ? GRID_RESPINS : gridRespinsLeft - 1;
+    syncUi();
+    if (spin.locks.length) {
+      stage.matrix.show(`${GRID_RESPINS} RESPINS`, { color: PALETTE.cyan, mode: 'flash', hold: 0.9, border: 'party', priority: 1 });
+    } else {
+      audio.tick();
+      stage.matrix.show(`${gridRespinsLeft} LEFT`, { color: gridRespinsLeft > 1 ? PALETTE.amber : PALETTE.red, hold: 0.7, border: gridRespinsLeft > 1 ? 'chase' : 'alarm', priority: 1 });
+    }
+    await wait(0.5);
+  }
+
+  stage.matrix.clearQueue();
+  if (bonus.grand > 0) {
+    audio.fanfare(2);
+    stage.pulse(2.4);
+    stage.bump(0.5);
+    stage.matrix.burst(190, PALETTE.magenta);
+    stage.matrix.showSequence([
+      { text: 'GRID COMPLETE', mode: 'flash', color: PALETTE.magenta, hold: 1.8, border: 'party', priority: 3 },
+      { text: `GRAND ${bonus.grand.toFixed(2)}`, mode: 'rainbow', hold: 2.2, border: 'party', priority: 3 },
+    ]);
+    await wait(4.2);
+  } else {
+    audio.bigWin();
+    stage.matrix.burst(120, PALETTE.gold);
+    showTotal('GRID', bonus.total, { color: PALETTE.gold, mode: 'flash', hold: 2.2, border: 'party', priority: 3 });
+    await wait(1.8);
+  }
+
+  machine.awardBonusCash(bonus.total);
+  // The pot is the machine's now, and the card goes with it - the win meter is
+  // about to count the same money up.
+  gridPot = 0;
+  gridLocked = 0;
+  gridRespinsLeft = 0;
+  stage.clearLockedCells();
+
+  // Put the board back. The drums have wandered a long way from the spin that
+  // opened the round, and its line wins are still waiting to be paid - walking
+  // them home means the symbols really are under the frames when they are.
+  const home = machine.outcome.stops;
+  stage.reels.forEach((reel, i) => reel.settleTo(home[i], { delay: i * 0.06, duration: 0.5 }));
+  await waitUntil(() => stage.reels.every((r) => r.isIdle));
+  syncUi();
+}
+
+/** One cell locking: the plaque goes up, the pot climbs, the machine says so. */
+async function lockGridCell(cell) {
+  const multiple = cell.value / Math.max(machine.totalStake, 0.01);
+  const band = GRID_BANDS.find((b) => multiple >= b.at) ?? GRID_BANDS[GRID_BANDS.length - 1];
+
+  gridPot = round2(gridPot + cell.value);
+  gridLocked++;
+  stage.lockCell(cell.reel, cell.row, band.color);
+  audio.win(Math.min(4, gridLocked));
+  stage.pulse(0.6);
+  stage.matrix.show(`${cell.value.toFixed(2)}\nPOT ${gridPot.toFixed(2)}`, {
+    mode: 'stack', color: PALETTE.gold, hold: GRID_LOCK_BEAT, border: 'party', priority: 2,
+  });
+  syncUi();
+  await wait(GRID_LOCK_BEAT);
 }
 
 /**
@@ -1135,6 +1276,12 @@ function syncUi() {
     gambleLive,
     gambleStake: machine.gambleStake,
     gambleStepsLeft: machine.gambleStepsLeft,
+    // The grid card is the only place the pot is a number rather than a colour,
+    // and the only running total the plaques cannot show for themselves.
+    gridLive: gridLocked > 0,
+    gridPot,
+    gridLocked,
+    gridRespinsLeft,
   };
   hud.sync(machine, ui);
   if (!stage) return;

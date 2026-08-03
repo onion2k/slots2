@@ -4,7 +4,7 @@
  */
 
 import { Transform } from 'ogl';
-import { REEL_COUNT, ROW_COUNT } from '../../game/symbols.js';
+import { REEL_COUNT, ROW_COUNT, SYM } from '../../game/symbols.js';
 import { CELL_HEIGHT, REEL_WIDTH } from './reel.js';
 import { box, cylinder, roundedBox, plane } from './geometry.js';
 import { createGeometryCache, materialMesh } from './material.js';
@@ -66,7 +66,7 @@ function frameBoxes(gl, geo, mat, outerW, outerH, holeW, holeH, depth) {
   return parts;
 }
 
-export function buildCabinet({ gl, material, drumRadius }) {
+export function buildCabinet({ gl, material, drumRadius, createSymbol }) {
   const group = new Transform();
   const interactive = [];
   const neonParts = [];
@@ -285,8 +285,51 @@ export function buildCabinet({ gl, material, drumRadius }) {
     }
   }
 
+  // --- hold-and-spin plaques ----------------------------------------------
+  // A locked cell is a lit tile standing in front of the window with the bonus
+  // symbol held on its face, so the drum behind it can carry on turning for the
+  // cells that are still in play. Fifteen of them cover the whole window, which
+  // is exactly what a filled grid should look like.
+  //
+  // Built on demand rather than at boot: this is a one-in-three-hundred-spins
+  // feature, and forty-five meshes is not a cost to pay on every load for it.
+  let plaques = null;
+  const buildPlaques = () => {
+    if (plaques) return plaques;
+    plaques = [];
+    const pw = REEL_WIDTH * 0.9, ph = CELL_HEIGHT * 0.92;
+    const plaqueGeo = geo('plaque', () => roundedBox(pw, ph, 0.16, 0.06));
+    for (let reel = 0; reel < REEL_COUNT; reel++) {
+      plaques.push([]);
+      for (let row = 0; row < ROW_COUNT; row++) {
+        const holder = new Transform();
+        // Its own material: each plaque is tinted by what it is worth and pops
+        // in on its own beat, so none of this can be shared.
+        const plaqueMaterial = material.unique({
+          color: 0x14141c, emissive: 0xff5a1f, emissiveIntensity: 1.0,
+          metalness: 0.6, roughness: 0.3, opacity: 1,
+        });
+        const tile = materialMesh(gl, plaqueGeo, plaqueMaterial);
+        tile.setParent(holder);
+
+        const symbol = createSymbol(SYM.BONUS, holder);
+        symbol.position.z = 0.12;
+        symbol.scale.set(0.62, 0.62, 0.62);
+
+        const p = cellPosition(reel, row);
+        // In front of the drums, behind the win frames at 0.46 - a locked cell
+        // can still be framed like any other winning one.
+        holder.position.set(p.x, p.y, 0.38);
+        holder.visible = false;
+        holder.setParent(group);
+        plaques[reel].push({ holder, material: plaqueMaterial });
+      }
+    }
+    return plaques;
+  };
+
   return {
-    group, buttons, interactive, neonParts, frames, frameMaterial,
+    group, buttons, interactive, neonParts, frames, frameMaterial, buildPlaques,
     marqueeY, bezelZ, outerW, outerH, deck,
   };
 }

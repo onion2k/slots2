@@ -134,6 +134,8 @@ html, body {
 .feature-nudge { border-left-color: var(--gold); }
 .feature-hold { border-left-color: var(--magenta); }
 .feature-gamble { border-left-color: var(--magenta); }
+/* The grid card keeps .feature's default cyan edge - the gold and magenta are
+   already spoken for by the nudge and gamble cards. */
 
 /* Floating feature card: sits over the scene in the same spot the column would
    have put it, but out of flow, so showing and hiding it moves nothing. Lifted

@@ -154,6 +154,7 @@ export class Stage {
     this._highlightPhase = 0;
     this.neonPulse = 0;
     this.highlighted = [];
+    this.locked = [];
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -220,6 +221,7 @@ export class Stage {
   _buildCabinet() {
     this.cabinet = buildCabinet({
       gl: this.gl, material: this.material, drumRadius: this.drumRadius,
+      createSymbol: this.createSymbol,
     });
     this.cabinet.group.setParent(this.scene);
     this.buttonsByName = new Map();
@@ -318,6 +320,27 @@ export class Stage {
       frame.visible = true;
       this.highlighted.push({ frame, reel, row });
     }
+  }
+
+  /**
+   * Lock a cell behind a prize plaque, tinted `color` for what it is worth. The
+   * drum keeps turning behind it - a reel is only finished once all three of its
+   * cells are locked - so the plaque has to stand in front of the window rather
+   * than dress the symbol underneath.
+   */
+  lockCell(reel, row, color = 0xff5a1f) {
+    const plaque = this.cabinet.buildPlaques()[reel]?.[row];
+    if (!plaque) return;
+    plaque.holder.visible = true;
+    plaque.material.uniforms.uEmissive.value = srgbToLinear(color);
+    // Popped in from nothing, and eased back to full size by update().
+    plaque.holder.scale.set(0.01, 0.01, 0.01);
+    this.locked.push(plaque);
+  }
+
+  clearLockedCells() {
+    for (const plaque of this.locked) plaque.holder.visible = false;
+    this.locked.length = 0;
   }
 
   clearHighlights() {
@@ -545,6 +568,17 @@ export class Stage {
       u.uColor.value = u.uColor.value.map((c, i) => c + (albedo[i] - c) * k);
       const targetOpacity = ud.enabled ? 0.95 : 0.5;
       u.uOpacity.value += (targetOpacity - u.uOpacity.value) * Math.min(1, dt * 8);
+    }
+
+    // Locked plaques ease up to full size from the pop-in, then sit steady. They
+    // deliberately do not pulse: a filled grid is fifteen of these at once, and
+    // fifteen throbbing tiles is a fault light, not a jackpot.
+    for (const plaque of this.locked) {
+      const s = plaque.holder.scale;
+      if (s.x < 0.999) {
+        const k = s.x + (1 - s.x) * Math.min(1, dt * 9);
+        s.set(k, k, k);
+      }
     }
 
     // Win frames pulse, and the symbol inside them swells. All lit frames share

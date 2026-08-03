@@ -39,6 +39,9 @@ export class Hud {
       gamble: $('f-gamble'),
       gambleValue: $('f-gamble-value'),
       gambleNote: $('f-gamble-note'),
+      grid: $('f-grid'),
+      gridValue: $('f-grid-value'),
+      gridNote: $('f-grid-note'),
       turbo: $('btn-turbo'),
       paytable: $('paytable'),
       payGrid: $('pay-grid'),
@@ -193,6 +196,17 @@ export class Hud {
       this.el.gambleNote.textContent = ui.gambleLive
         ? `Call the card on the end deck buttons — ${left} double${left === 1 ? '' : 's'} left`
         : 'Turning the card…';
+    }
+
+    // The pot and the respins left, which are the two things the plaques on the
+    // reels cannot say for themselves.
+    this.el.grid.hidden = !ui.gridLive;
+    if (ui.gridLive) {
+      this.el.gridValue.textContent = money(ui.gridPot ?? 0);
+      const left = ui.gridRespinsLeft ?? 0;
+      this.el.gridNote.textContent = ui.gridLocked >= 15
+        ? 'Grid complete'
+        : `${ui.gridLocked} of 15 — ${left} respin${left === 1 ? '' : 's'} left`;
     }
 
     this.el.auto.classList.toggle('on', !!ui.autoplay);

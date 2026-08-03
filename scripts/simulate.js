@@ -83,9 +83,14 @@ function simulate(count) {
   let freeSpinsPlayed = 0;
   let biggest = 0;
   let bonusRounds = 0;
-  const bonusKinds = { freeSpins: 0, spinner: 0, bigWin: 0 };
+  const bonusKinds = { freeSpins: 0, spinner: 0, holdSpin: 0, bigWin: 0 };
   let bonusValue = 0;
   let bonusValueTop = 0;
+  let gridValue = 0;
+  let gridCells = 0;
+  let gridFilled = 0;
+  let gridRespins = 0;
+  let gridTop = 0;
 
   for (let i = 0; i < count; i++) {
     const gameNumber = newGameNumber();
@@ -119,6 +124,19 @@ function simulate(count) {
         bonusValue += mean;
         bonusValueTop += Math.max(...amounts);
         roundWin += mean;
+      } else if (outcome.bonus.kind === 'holdSpin') {
+        // The whole round is drawn up front and the player has no say in it, so
+        // its value can be read straight off rather than played out - and it
+        // adds nothing to the ceiling, which is the same number.
+        const { total, filled, cells, spins } = outcome.bonus;
+        bonusValue += total;
+        bonusValueTop += total;
+        roundWin += total;
+        gridValue += total;
+        gridCells += cells.length;
+        gridRespins += spins.length;
+        if (filled === 15) gridFilled++;
+        if (total > gridTop) gridTop = total;
       } else {
         const stops = stopsForFiveOfAKind(outcome.bonus.symbol);
         const win = applyStops(outcome, stops).score.total;
@@ -148,6 +166,7 @@ function simulate(count) {
   return {
     staked, won, hits, nudgeOffers, holdOffers, featureTriggers, freeSpinsPlayed, biggest,
     bonusRounds, bonusKinds, bonusValue, bonusValueTop,
+    gridValue, gridCells, gridFilled, gridRespins, gridTop,
   };
 }
 
@@ -184,6 +203,19 @@ console.log('hold offers    :', pct(r.holdOffers / spins));
 console.log('free spins     :', `1 in ${Math.round(spins / Math.max(1, r.featureTriggers))} spins, ${r.freeSpinsPlayed.toLocaleString()} played`);
 console.log('bonus round    :', `1 in ${Math.round(spins / Math.max(1, r.bonusRounds))} spins, ${JSON.stringify(r.bonusKinds)}`);
 console.log('bonus RTP      :', pct(r.bonusValue / r.staked), `(spinner at the top prize every time: ${pct(r.bonusValueTop / r.staked)})`);
+
+const grids = r.bonusKinds.holdSpin;
+if (grids > 0) {
+  // The round pays out of the same budget as the kinds it took weight from, so
+  // the figure to tune against is what one round is worth - the others sit at
+  // roughly six times the total stake.
+  console.log('hold and spin  :', [
+    `${(r.gridValue / grids / totalStake).toFixed(2)}x stake per round`,
+    `${(r.gridCells / grids).toFixed(1)} cells over ${(r.gridRespins / grids).toFixed(1)} respins`,
+    `grid filled 1 in ${Math.round(grids / Math.max(1, r.gridFilled))} rounds`,
+    `top pot ${(r.gridTop / totalStake).toFixed(0)}x stake`,
+  ].join(', '));
+}
 console.log('biggest round  :', `${round2(r.biggest)} (${(r.biggest / totalStake).toFixed(1)}x stake)`);
 console.log('\nnote: RTP above excludes nudge and hold value, which the player controls.');
 console.log(`free spin multiplier x${FREE_SPIN_MULTIPLIER}, awards ${JSON.stringify(SCATTER_FREE_SPINS)}`);
