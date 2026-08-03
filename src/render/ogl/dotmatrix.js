@@ -119,6 +119,7 @@ export class DotMatrix {
     this.current = null;
     this.idleMessages = [];
     this.idleIndex = 0;
+    this.idleEnabled = true;
     this.sparkles = [];
     this.borderMode = 'idle';
     this.borderSpeed = 6;
@@ -241,6 +242,15 @@ export class DotMatrix {
     this.idleIndex = 0;
   }
 
+  /**
+   * Whether the panel may fall back to the idle loop when it runs out of things
+   * to say. Off mid-round: those messages talk about starting a spin, and one of
+   * them surfacing over turning drums reads as a machine that has lost its place.
+   */
+  setIdleEnabled(on) {
+    this.idleEnabled = on;
+  }
+
   clearQueue() {
     this.queue.length = 0;
     this.current = null;
@@ -268,7 +278,7 @@ export class DotMatrix {
     if (!this.current) {
       if (this.queue.length) {
         this.current = this.queue.shift();
-      } else if (this.idleMessages.length) {
+      } else if (this.idleEnabled && this.idleMessages.length) {
         const next = this.idleMessages[this.idleIndex % this.idleMessages.length];
         this.idleIndex++;
         this.current = { ...next, text: next.text.toUpperCase(), t: 0, priority: -1 };

@@ -189,7 +189,6 @@ const IDLE_MESSAGES = [
   { text: 'Tiny Slots', mode: 'rainbow', hold: 2.4, border: 'party' },
   { text: 'Wild substitutes  -  3 scatters win free spins', mode: 'scroll', color: PALETTE.amber, speed: 34, border: 'chase' },
   { text: 'Press spin', mode: 'flash', color: PALETTE.green, hold: 1.8, border: 'chase' },
-  { text: 'Every spin is decided by one game number  -  replay it to see the same result', mode: 'scroll', color: PALETTE.cyan, speed: 36, border: 'idle' },
 ];
 
 // The prompt is too wide for the 96-dot matrix to hold still, so it scrolls. It
@@ -199,6 +198,29 @@ const ATTRACT_MESSAGES = [
   { text: 'Tiny Slots', mode: 'rainbow', hold: 2.4, border: 'party' },
   { text: 'Add credits to start', mode: 'scroll', color: PALETTE.gold, speed: 30, border: 'party' },
 ];
+
+/**
+ * What the marquee says over a paid spin. Short enough to stand still - the big
+ * face fits sixteen characters across the panel, and a spin is over long before
+ * anything wider could scroll past.
+ */
+const SPIN_MESSAGES = [
+  'Good luck',
+  'Here we go',
+  'Fingers crossed',
+  'Hold tight',
+  'Come on then',
+  'Let it ride',
+  'Best of luck',
+];
+let lastSpinMessage = '';
+
+/** One of the above, never the same one twice running. */
+function pickSpinMessage() {
+  const options = SPIN_MESSAGES.filter((m) => m !== lastSpinMessage);
+  lastSpinMessage = options[Math.floor(Math.random() * options.length)];
+  return lastSpinMessage;
+}
 
 function enterAttract() {
   const banked = machine.collect();
@@ -489,9 +511,13 @@ async function playRound() {
   skipRequested = false;
   stage.clearHighlights();
   stage.matrix.clearQueue();
+  // Free spins count themselves down; a paid spin just wishes you well. Either
+  // way it is held past the end of the drums, so the panel stays lit until the
+  // result - the anticipation tease and the win lines both outrank it and take
+  // over the moment they have something to say.
   stage.matrix.show(
-    wasFree ? `FREE SPIN ${machine.freeSpinTotal - machine.freeSpinsLeft} OF ${machine.freeSpinTotal}` : `GAME ${formatGameNumber(gameNumber)}`,
-    { color: wasFree ? PALETTE.magenta : PALETTE.amber, hold: 1.6, border: wasFree ? 'party' : 'chase' },
+    wasFree ? `FREE SPIN ${machine.freeSpinTotal - machine.freeSpinsLeft} OF ${machine.freeSpinTotal}` : pickSpinMessage(),
+    { color: wasFree ? PALETTE.magenta : PALETTE.amber, hold: 6, border: wasFree ? 'party' : 'chase' },
   );
   audio.reelStart();
   stage.pulse(0.5);
@@ -1225,14 +1251,22 @@ function updateCameraTour() {
 let last = performance.now();
 let syncAccum = 0;
 
+/** One step of everything that moves between renders. */
+function advance(dt) {
+  tickWaiters(dt);
+  updateCameraTour();
+  // The idle loop only belongs to a machine waiting to be played - a round has
+  // its own things to say, and says nothing when it has nothing.
+  stage.matrix.setIdleEnabled(mode === 'idle' || mode === 'attract');
+  stage.update(dt);
+  if (mode === 'attract') attractPhase += dt;
+}
+
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
 
-  tickWaiters(dt);
-  updateCameraTour();
-  stage.update(dt);
-  if (mode === 'attract') attractPhase += dt;
+  advance(dt);
 
   syncAccum += dt;
   if (syncAccum > 0.08) {
@@ -1292,12 +1326,7 @@ window.tinySlots = {
   setForcedSeed,
   get mode() { return mode; },
   tick(seconds = 1, step = 1 / 60) {
-    for (let t = 0; t < seconds; t += step) {
-      tickWaiters(step);
-      updateCameraTour();
-      stage.update(step);
-      if (mode === 'attract') attractPhase += step;
-    }
+    for (let t = 0; t < seconds; t += step) advance(step);
     syncUi();
   },
   collect: () => enterAttract(),
