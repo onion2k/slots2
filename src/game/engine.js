@@ -10,7 +10,8 @@ import { Rng } from './rng.js';
 import {
   REEL_COUNT, ROW_COUNT, PAYLINES, PAYTABLE, SCATTER_PAYS, SCATTER_FREE_SPINS,
   FREE_SPIN_MULTIPLIER, BONUS_TRIGGER, BONUS_KINDS, BONUS_FREE_SPINS,
-  SPINNER_PRIZES, BIG_WIN_SYMBOLS, SYM, symbolAt, stripLength,
+  SPINNER_PRIZES, BIG_WIN_SYMBOLS, GAMBLE_STEPS, GAMBLE_LIMIT, GAMBLE_RED,
+  GAMBLE_BLACK, SYM, symbolAt, stripLength,
 } from './symbols.js';
 
 /** Strip indices visible on a reel, top row first, for a given stop position. */
@@ -345,12 +346,26 @@ export function stopsForFiveOfAKind(symbol) {
   return stops;
 }
 
+/**
+ * The card for one gamble step.
+ *
+ * Takes its own game number rather than drawing from the spin's, and the caller
+ * supplies it exactly as it supplies a spin's. A gamble is a separate game, and
+ * every game number here is replayable on demand: derive the cards from the
+ * spin and a player could play a number once to read the sequence off, then
+ * play it again and call all four correctly.
+ */
+export function gambleCard(gameNumber) {
+  return new Rng(gameNumber).derive('gamble').chance(0.5) ? GAMBLE_RED : GAMBLE_BLACK;
+}
+
 export const MACHINE_STATE = {
   IDLE: 'idle',
   SPINNING: 'spinning',
   NUDGING: 'nudging',
   HOLDING: 'holding',
   BONUS: 'bonus',
+  GAMBLE: 'gamble',
   PAYING: 'paying',
 };
 
@@ -380,6 +395,9 @@ export class SlotMachine {
     this.holdsAvailable = false;
     this.consecutiveHolds = 0;
     this.lastStops = null;
+
+    this.gambleStake = 0;
+    this.gambleStepsLeft = 0;
   }
 
   get totalStake() {
@@ -451,6 +469,8 @@ export class SlotMachine {
     this.holdsAvailable = false;
     this.nudgesLeft = 0;
     this.nudgesUsed = 0;
+    this.gambleStake = 0;
+    this.gambleStepsLeft = 0;
     return outcome;
   }
 
@@ -523,6 +543,73 @@ export class SlotMachine {
     this.freeSpinsLeft += count;
   }
 
+  // ---- gamble -------------------------------------------------------------
+
+  /**
+   * Whether the win just paid can be gambled. Base game only: a free spin's win
+   * belongs to a set that is still running and would have to be unpicked from
+   * `freeSpinWinnings` to risk it, and the set plays itself, so there is nobody
+   * at the controls to make the call.
+   */
+  canGamble() {
+    if (this.state !== MACHINE_STATE.PAYING) return false;
+    if (this.lastWin <= 0) return false;
+    // Both halves of "base game only" are needed: `inFreeSpins` catches a set
+    // still to be played, and the outcome's own flag catches the last spin of
+    // one, whose win is already counted into `freeSpinWinnings` and is about to
+    // be announced as the total the set paid.
+    if (this.inFreeSpins || this.outcome?.freeSpin) return false;
+    return this.lastWin <= this.totalStake * GAMBLE_LIMIT + 1e-9;
+  }
+
+  startGamble() {
+    if (!this.canGamble()) return false;
+    this.state = MACHINE_STATE.GAMBLE;
+    this.gambleStake = this.lastWin;
+    this.gambleStepsLeft = GAMBLE_STEPS;
+    return true;
+  }
+
+  /**
+   * Call the card. `gameNumber` comes from the caller, like a spin's.
+   *
+   * `finishSpin` has already paid the win into the meter, so a step moves the
+   * meter by the difference rather than paying out again: double it on a correct
+   * call, take back what was staked on a wrong one. `totalWon` moves with it, so
+   * it keeps meaning what the machine has actually handed over.
+   */
+  gamble(choice, gameNumber) {
+    if (this.state !== MACHINE_STATE.GAMBLE || this.gambleStepsLeft <= 0) return null;
+
+    const card = gambleCard(gameNumber);
+    const won = card === choice;
+    this.gambleStepsLeft--;
+
+    if (won) {
+      this.credits = round2(this.credits + this.gambleStake);
+      this.totalWon = round2(this.totalWon + this.gambleStake);
+      this.gambleStake = round2(this.gambleStake * 2);
+    } else {
+      this.credits = round2(this.credits - this.gambleStake);
+      this.totalWon = round2(this.totalWon - this.gambleStake);
+      this.gambleStake = 0;
+      this.gambleStepsLeft = 0;
+    }
+
+    this.lastWin = this.gambleStake;
+    return { card, choice, won, amount: this.gambleStake, stepsLeft: this.gambleStepsLeft };
+  }
+
+  /** Stop and keep whatever is standing. Returns the amount taken. */
+  endGamble() {
+    if (this.state !== MACHINE_STATE.GAMBLE) return null;
+    const taken = this.gambleStake;
+    this.gambleStake = 0;
+    this.gambleStepsLeft = 0;
+    this.state = MACHINE_STATE.PAYING;
+    return taken;
+  }
+
   /** Award the win and set up whatever feature follows. */
   finishSpin() {
     const outcome = this.outcome;
@@ -582,6 +669,8 @@ export class SlotMachine {
     this.heldReels.fill(false);
     this.holdsAvailable = false;
     this.consecutiveHolds = 0;
+    this.gambleStake = 0;
+    this.gambleStepsLeft = 0;
     return amount;
   }
 }

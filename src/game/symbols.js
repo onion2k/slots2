@@ -123,6 +123,32 @@ export const SPINNER_PRIZES = [1, 2, 3, 4, 5, 6, 8];
  */
 export const BIG_WIN_SYMBOLS = [SYM.SEVEN, SYM.SEVEN, SYM.SEVEN, SYM.DIAMOND];
 
+// ---------------------------------------------------------------------------
+// gamble
+// ---------------------------------------------------------------------------
+
+/**
+ * Double-or-nothing on the colour of a card, offered after a base-game win.
+ *
+ * Even money on an exactly even chance, so the gamble carries no house edge:
+ * the machine returns the same whether the player never touches it or takes
+ * every ladder to the top. That is what lets it sit on top of a tuned paytable
+ * without moving RTP, and why `simulate.js` checks the draw is actually even
+ * rather than taking the claim on trust.
+ */
+export const GAMBLE_STEPS = 4;
+
+/**
+ * Most a win may be worth and still be gambled, as a multiple of the total
+ * stake. Fairness is not the constraint here - variance is. Four doublings of
+ * an already-large win swings the meter further than a machine this size wants,
+ * so the cap keeps the ladder a side bet rather than the main event.
+ */
+export const GAMBLE_LIMIT = 25;
+
+export const GAMBLE_RED = 'red';
+export const GAMBLE_BLACK = 'black';
+
 /** 20 paylines over the 5x3 window. Each entry is the row index per reel. */
 export const PAYLINES = [
   [1, 1, 1, 1, 1],

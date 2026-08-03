@@ -74,12 +74,6 @@ export function createGeometryCache(gl) {
   };
 }
 
-/** Swap a mesh's material, following the program across if the state differs. */
-export function setMaterial(mesh, material) {
-  mesh.material = material;
-  mesh.program = material.program;
-}
-
 export function createMaterialCache(gl, lightUniforms) {
   // One program per GL state combination. The scene uses four: opaque culled,
   // opaque double-sided (the shroud's inward-facing planes), transparent culled

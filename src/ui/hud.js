@@ -36,6 +36,10 @@ export class Hud {
       nudge: $('f-nudge'),
       nudgeValue: $('f-nudge-value'),
       hold: $('f-hold'),
+      gamble: $('f-gamble'),
+      gambleValue: $('f-gamble-value'),
+      gambleNote: $('f-gamble-note'),
+      turbo: $('btn-turbo'),
       paytable: $('paytable'),
       payGrid: $('pay-grid'),
       bottom: document.querySelector('.hud-bottom'),
@@ -58,6 +62,7 @@ export class Hud {
     this.el.collect.addEventListener('click', () => this.h.onCollect());
     $('btn-max').addEventListener('click', () => this.h.onMaxBet());
     this.el.auto.addEventListener('click', () => this.h.onAuto());
+    this.el.turbo.addEventListener('click', () => this.h.onTurbo());
     this.el.mute.addEventListener('click', () => this.h.onMute());
     $('btn-credit').addEventListener('click', () => this.h.onAddCredit());
     $('btn-replay').addEventListener('click', () => this.h.onReplay());
@@ -102,6 +107,8 @@ export class Hud {
         this.el.paytable.hidden = true;
         this.setDebugOpen(false);
       }
+      // Digits reach the deck buttons, which is where nudging, holding and the
+      // gamble all live - so the gamble needs no keys of its own.
       if (e.code >= 'Digit1' && e.code <= 'Digit5') this.h.onReelKey(Number(e.code.slice(-1)) - 1);
     });
   }
@@ -176,8 +183,25 @@ export class Hud {
     this.el.nudgeValue.textContent = String(machine.nudgesLeft);
     this.el.hold.hidden = !machine.holdsAvailable;
 
+    // Status only - the gamble is played on the deck buttons. The card stays up
+    // either side of a call, through the turn and the beat after it, so the
+    // amount on it is the one the player just watched change.
+    this.el.gamble.hidden = ui.mode !== 'gamble';
+    if (ui.mode === 'gamble') {
+      this.el.gambleValue.textContent = money(ui.gambleStake ?? 0);
+      const left = ui.gambleStepsLeft ?? 0;
+      this.el.gambleNote.textContent = ui.gambleLive
+        ? `Call the card on the end deck buttons — ${left} double${left === 1 ? '' : 's'} left`
+        : 'Turning the card…';
+    }
+
     this.el.auto.classList.toggle('on', !!ui.autoplay);
     this.el.auto.textContent = ui.autoplay ? `Auto ${ui.autoLeft}` : 'Auto ×10';
+  }
+
+  setTurbo(on) {
+    this.el.turbo.classList.toggle('on', on);
+    this.el.turbo.textContent = on ? 'Turbo on' : 'Turbo';
   }
 
   /** Viewport space the HUD occupies at each edge, for framing the 3D view. */

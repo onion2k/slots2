@@ -4,10 +4,12 @@
  */
 
 import {
-  resolveSpin, evaluateWindow, buildWindow, applyStops, stopsForFiveOfAKind, round2,
+  resolveSpin, evaluateWindow, buildWindow, applyStops, stopsForFiveOfAKind, gambleCard, round2,
 } from '../src/game/engine.js';
 import { newGameNumber, Rng, formatGameNumber } from '../src/game/rng.js';
-import { SCATTER_FREE_SPINS, FREE_SPIN_MULTIPLIER, BONUS_TRIGGER } from '../src/game/symbols.js';
+import {
+  SCATTER_FREE_SPINS, FREE_SPIN_MULTIPLIER, BONUS_TRIGGER, GAMBLE_STEPS, GAMBLE_RED,
+} from '../src/game/symbols.js';
 
 const spins = Number(process.argv[2] ?? 200000);
 const stakePerLine = 1;
@@ -37,6 +39,36 @@ function checkSpread() {
     seen.set(key, true);
   }
   return { unique: seen.size, collisions };
+}
+
+// ---- gamble ----------------------------------------------------------------
+
+/**
+ * The gamble is the one feature claimed to be RTP-neutral, and the claim rests
+ * entirely on the card being an even chance - the payout being even money is
+ * plain in `SlotMachine.gamble`, but the draw is not. So it is measured rather
+ * than asserted, and the ladder is played out to confirm a player who takes
+ * every step to the top returns exactly what they staked on it.
+ */
+function checkGamble(draws = 400000) {
+  let red = 0;
+  for (let i = 0; i < draws; i++) {
+    if (gambleCard(newGameNumber()) === GAMBLE_RED) red++;
+  }
+
+  // Always calling red, all the way up the ladder, from a stake of 1.
+  let staked = 0;
+  let returned = 0;
+  for (let i = 0; i < draws / 4; i++) {
+    staked += 1;
+    let held = 1;
+    for (let step = 0; step < GAMBLE_STEPS && held > 0; step++) {
+      held = gambleCard(newGameNumber()) === GAMBLE_RED ? held * 2 : 0;
+    }
+    returned += held;
+  }
+
+  return { red, draws, edge: returned / staked };
 }
 
 // ---- return to player ------------------------------------------------------
@@ -133,6 +165,10 @@ console.log('stop spread    :', `${spread.unique} unique boards from 50000 game 
 const probe = resolveSpin({ gameNumber: 0xdeadbeef, stakePerLine, lines });
 const reScored = evaluateWindow(buildWindow(probe.stops), stakePerLine, lines, false);
 console.log('re-score       :', reScored.total === probe.score.total ? 'PASS' : 'FAIL');
+
+const g = checkGamble();
+console.log('gamble card    :', `${((g.red / g.draws) * 100).toFixed(2)}% red over ${g.draws.toLocaleString()} draws`);
+console.log('gamble return  :', `${(g.edge * 100).toFixed(2)}% (all ${GAMBLE_STEPS} steps taken every time - even money, so RTP is unchanged)`);
 
 console.log(`\nsimulating ${spins.toLocaleString()} base spins at ${totalStake} per spin...`);
 const r = simulate(spins);

@@ -9,7 +9,7 @@ import { Reel } from './ogl/reel.js';
 import { buildCabinet, cellPosition } from './ogl/cabinet.js';
 import { DotMatrix } from './ogl/dotmatrix.js';
 import { createSymbolFactory } from './ogl/symbols.js';
-import { createMaterialCache, materialMesh, setMaterial } from './ogl/material.js';
+import { createMaterialCache, materialMesh } from './ogl/material.js';
 import { createLightUniforms, MAX_POINT_LIGHTS, srgbToLinear } from './ogl/lighting.js';
 import { plane } from './ogl/geometry.js';
 import { Bloom } from './ogl/bloom.js';
@@ -151,10 +151,8 @@ export class Stage {
 
     this.time = 0;
     this.shake = 0;
-    this._lastBulbStep = -1;
     this._highlightPhase = 0;
     this.neonPulse = 0;
-    this.bulbPhase = 0;
     this.highlighted = [];
 
     this.resize();
@@ -291,12 +289,21 @@ export class Stage {
     this._buttonHandlers.push(cb);
   }
 
-  /** name -> { enabled, lit, color } */
-  setButton(name, { enabled = true, lit = false, color = null } = {}) {
+  /**
+   * Set a deck button's state: `enabled` for whether it can be pressed, `lit`
+   * for whether its lamp pulses, `color` for the lamp colour.
+   *
+   * `tint` drives the cap's own colour as well as its lamp. Off by default: a
+   * deck button is moulded in one blue and only its lamp changes, which is right
+   * when the colour means "this wants pressing". Turn it on where the colour
+   * itself is the message and a blue cap glowing gold would read as neither.
+   */
+  setButton(name, { enabled = true, lit = false, color = null, tint = false } = {}) {
     const b = this.buttonsByName.get(name);
     if (!b) return;
     b.userData.enabled = enabled;
     b.userData.lit = lit;
+    b.userData.tint = tint;
     if (color !== null) b.userData.litColor = color;
   }
 
@@ -520,20 +527,6 @@ export class Stage {
       u.value = part.material.userData.baseEmissive * breathe;
     }
 
-    // Marquee bulb chase. The pattern only changes on whole-step boundaries, so
-    // reassigning 26 materials every frame is wasted work - skip unless the
-    // chase has actually advanced.
-    this.bulbPhase += dt * (3 + this.neonPulse * 12);
-    const bulbStep = Math.floor(this.bulbPhase);
-    if (bulbStep !== this._lastBulbStep) {
-      this._lastBulbStep = bulbStep;
-      const bulbs = this.cabinet.bulbs;
-      const { lit, dim } = this.cabinet.bulbMaterials;
-      for (let i = 0; i < bulbs.length; i++) {
-        setMaterial(bulbs[i], (bulbStep + i) % 3 === 0 ? lit : dim);
-      }
-    }
-
     // Buttons: press travel and lamp state.
     for (const b of this.cabinet.buttons) {
       const ud = b.userData;
@@ -546,6 +539,10 @@ export class Stage {
       const litLinear = srgbToLinear(ud.litColor);
       const k = Math.min(1, dt * 8);
       u.uEmissive.value = u.uEmissive.value.map((c, i) => c + (litLinear[i] - c) * k);
+      // A tinted button eases its cap to the lamp colour too, and back to the
+      // moulded blue when the feature that tinted it is over.
+      const albedo = ud.tint ? litLinear : ud.baseColor;
+      u.uColor.value = u.uColor.value.map((c, i) => c + (albedo[i] - c) * k);
       const targetOpacity = ud.enabled ? 0.95 : 0.5;
       u.uOpacity.value += (targetOpacity - u.uOpacity.value) * Math.min(1, dt * 8);
     }

@@ -52,6 +52,10 @@ const GLYPHS = {
   ',': '..../..../..../.#../#...',
   ':': '..../.#../..../.#../....',
   '-': '..../..../####/..../....',
+  // Chevrons, matching the 5x7 face. Set against a dash they read as an arrow:
+  // the point sits on the middle row, which is the row the dash occupies.
+  '<': '..#./.#../#.../.#../..#.',
+  '>': '.#../..#./...#/..#./.#..',
   '+': '..../.#../###./.#../....',
   '/': '...#/..#./.#../#.../....',
   '!': '.#../.#../.#../..../.#..',
