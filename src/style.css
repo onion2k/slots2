@@ -133,6 +133,7 @@ html, body {
 
 .feature-nudge { border-left-color: var(--gold); }
 .feature-hold { border-left-color: var(--magenta); }
+.feature-gamble { border-left-color: var(--magenta); }
 
 /* Floating feature card: sits over the scene in the same spot the column would
    have put it, but out of flow, so showing and hiding it moves nothing. Lifted
@@ -339,6 +340,9 @@ html, body {
 }
 
 .control-stack { display: flex; flex-direction: column; gap: 6px; }
+/* Every .control in a row is the same height, so a stack holding one button
+   stretches it rather than leaving a gap under it. */
+.control-stack > button:only-child { flex: 1; }
 
 .stepper {
   display: flex;

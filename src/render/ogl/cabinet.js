@@ -6,7 +6,7 @@
 import { Transform } from 'ogl';
 import { REEL_COUNT, ROW_COUNT } from '../../game/symbols.js';
 import { CELL_HEIGHT, REEL_WIDTH } from './reel.js';
-import { box, cylinder, sphere, roundedBox, plane } from './geometry.js';
+import { box, cylinder, roundedBox, plane } from './geometry.js';
 import { createGeometryCache, materialMesh } from './material.js';
 
 export const WINDOW_HALF_W = (REEL_COUNT * REEL_WIDTH) / 2;
@@ -169,7 +169,7 @@ export function buildCabinet({ gl, material, drumRadius }) {
   const marqueeY = outerH / 2 + 1.35;
 
   // A frame, not a plate - no backing box, so nothing sits above the dot
-  // matrix but the chrome lip and the bulb chase.
+  // matrix but the chrome lip and the neon tube over it.
   const lipOuterW = outerW + 1.0, lipOuterH = 2.0;
   const housingLip = frameBoxes(gl, geo, chrome, lipOuterW, lipOuterH, MATRIX_WINDOW_W, MATRIX_WINDOW_H, 0.14);
   for (const m of housingLip) { m.position.y += marqueeY; m.position.z += bezelZ + 0.22; m.setParent(group); }
@@ -180,34 +180,6 @@ export function buildCabinet({ gl, material, drumRadius }) {
   topTube.position.set(0, marqueeY + 1.02, bezelZ + 0.25);
   topTube.setParent(group);
   neonParts.push(topTube);
-
-  // Bulb chase around the marquee.
-  // The chase only ever has two states, so two materials cover all the bulbs;
-  // the stage swaps `bulb.material` between them instead of animating 26
-  // separate uniform sets.
-  const bulbMaterials = {
-    lit: neonMaterial(material, 0xfff0c0, 1.7),
-    dim: neonMaterial(material, 0xfff0c0, 0.15),
-  };
-  const bulbs = [];
-  const bulbGeo = geo('bulb', () => sphere(0.07, 10, 8));
-  const bulbCount = 26;
-  for (let i = 0; i < bulbCount; i++) {
-    const t = i / bulbCount;
-    const bulb = materialMesh(gl, bulbGeo, bulbMaterials.dim);
-    const w = outerW + 1.0, h = 2.0;
-    // Walk the perimeter of the marquee housing.
-    const per = 2 * (w + h);
-    let d = t * per;
-    let x, y;
-    if (d < w) { x = -w / 2 + d; y = h / 2; }
-    else if (d < w + h) { x = w / 2; y = h / 2 - (d - w); }
-    else if (d < 2 * w + h) { x = w / 2 - (d - w - h); y = -h / 2; }
-    else { x = -w / 2; y = -h / 2 + (d - 2 * w - h); }
-    bulb.position.set(x, marqueeY + y, bezelZ + 0.3);
-    bulb.setParent(group);
-    bulbs.push(bulb);
-  }
 
   // --- button deck --------------------------------------------------------
   const deck = new Transform();
@@ -251,7 +223,13 @@ export function buildCabinet({ gl, material, drumRadius }) {
     hit.setParent(holder);
 
     holder.position.set(x, y, 0.3);
-    holder.userData = { name, cap, capMaterial, baseZ: 0.3, enabled: true, litColor: colorHex };
+    // `baseColor` is the moulded colour of the cap, kept so a button that tints
+    // itself for a feature has something to ease back to afterwards. Taken from
+    // the uniform rather than converted again, so it is already linear.
+    holder.userData = {
+      name, cap, capMaterial, baseZ: 0.3, enabled: true, litColor: colorHex,
+      baseColor: capMaterial.uniforms.uColor.value.slice(),
+    };
     holder.setParent(deck);
     buttons.push(holder);
     interactive.push(hit);
@@ -308,7 +286,7 @@ export function buildCabinet({ gl, material, drumRadius }) {
   }
 
   return {
-    group, buttons, interactive, neonParts, bulbs, bulbMaterials, frames, frameMaterial,
+    group, buttons, interactive, neonParts, frames, frameMaterial,
     marqueeY, bezelZ, outerW, outerH, deck,
   };
 }

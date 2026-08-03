@@ -99,6 +99,35 @@ export class Audio {
     });
   }
 
+  /**
+   * Win fanfare, escalating with the tier. Each level adds a run rather than
+   * getting louder: the master gain is fixed, so the only honest way to make a
+   * bigger win sound bigger is to give it more to listen to. Level 0 is the
+   * plain big win and matches what `bigWin` has always played.
+   */
+  fanfare(level = 0) {
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98];
+    const runs = 1 + Math.min(level, 2);
+    for (let run = 0; run < runs; run++) {
+      const offset = run * notes.length * 0.09;
+      notes.forEach((f, i) => this._tone({
+        // Each run starts an octave-ish higher than the last, so the phrase
+        // climbs across the whole fanfare instead of merely repeating.
+        freq: f * (1 + run * 0.5),
+        type: 'square',
+        duration: 0.3,
+        gain: 0.22,
+        delay: offset + i * 0.09,
+      }));
+    }
+  }
+
+  /** The gamble card turning over: a short riffle, then the flip. */
+  card() {
+    this._noise({ duration: 0.06, gain: 0.28, bandpass: 2600 });
+    this._tone({ freq: 520, type: 'triangle', duration: 0.09, gain: 0.22, sweep: 880, delay: 0.05 });
+  }
+
   lose() {
     this._tone({ freq: 220, type: 'sine', duration: 0.2, gain: 0.12, sweep: 140 });
   }

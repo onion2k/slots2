@@ -17,11 +17,13 @@ Then open the printed URL. `npm run build` produces a static bundle in `dist/`.
 | --- | --- |
 | Spin | The on-screen **Spin** button, or `Space` |
 | Nudge / hold a reel | The five buttons on the cabinet deck, or keys `1`–`5` |
+| Gamble a win | Deck buttons `1` red and `5` black; **Collect** takes the money |
+| Autoplay, turbo | The **Auto** and **Turbo** buttons, bottom right |
 | Stake per line, win lines | Steppers, bottom left |
 | Paytable | Top right, or `P` |
 
-Each control lives in exactly one place: spinning is a DOM button, nudging and
-holding are the cabinet's own deck buttons. Those carry an invisible hit disc
+Each control lives in exactly one place: spinning is a DOM button, while
+nudging, holding and the gamble are all the cabinet's own deck buttons. Those carry an invisible hit disc
 about 1.45x the visible cap - sized just inside the button pitch so neighbours
 never overlap - because on a phone the cap itself is only ~24px across. The
 camera framing keeps the deck clear of the control bar at every size, which is
@@ -52,8 +54,24 @@ to right on adjacent reels, on played lines only.
   at a time; the display shows what the board is worth as you go.
 - **Holds** are offered on some dead spins. Keep up to four reels for the next
   spin — one always has to respin, and holds cannot be chained more than twice.
+- **Gamble** is offered on a base-game win worth up to ×25 the total bet. Call
+  the colour of the card to double it, up to four times. It is played on the
+  deck: the two end buttons light red and silver-white for the two calls and the
+  three between them go dark, so there is nothing to press by mistake with money
+  up. The marquee points at each one — `<- RED  BLACK ->` — and **Collect**
+  takes the money, which is what Collect means everywhere else. The meter is live
+  throughout — the win was already paid in and each call moves it — so the
+  number on screen is always the one at risk. Taking, letting it time out and
+  losing all end the same way, with whatever is standing already banked.
 - Anticipation: if two scatters are already showing, the reel that could complete
   the trigger spins on for an extra beat.
+- **Autoplay** runs 10, 25 or 50 spins and stops on anything worth being there
+  for: free spins, a bonus round, or a win of ×10 or more. It also stops rather
+  than gambling, so a ladder never runs unattended.
+- **Turbo** shortens the base spin and the win walk to 45% of their length.
+  Features are left at full speed on purpose — they are the parts worth
+  watching, and the nudge, spinner and gamble run on input timeouts a blanket
+  scale would quietly halve along with everything else.
 
 ## The game number
 
@@ -74,6 +92,12 @@ consumes — old game numbers keep replaying the same way.
 Player choices (which reel to nudge, which to hold) are inputs on top of the
 number, so a replay reproduces the same board and the same offers, and the same
 choices reproduce the same result.
+
+The gamble is the one thing deliberately kept out of the spin's number. Each card
+takes a fresh one of its own, because every game number here is replayable on
+demand: derive the cards from the spin and a player could play a number once to
+read the sequence off the marquee, then play it again and call all four
+correctly. A gamble is a separate game and gets a separate number.
 
 ## Maths
 
@@ -99,6 +123,14 @@ uses them. The ceiling is the same run with the winner spinner stopped on its to
 prize every single time: the player controls that stop, so the machine has to
 stay under 100% against someone who never misses.
 
+The gamble is absent from both figures because it belongs in neither: even money
+on an exactly even chance returns 100% however it is played, so it moves RTP by
+nothing at all and only widens the swings. That is what let it be added without
+re-tuning a single strip. The claim rests entirely on the card being an even
+draw, which the simulation measures rather than asserts — it reports the observed
+red rate and plays the full ladder out, always calling the same colour, to
+confirm the return really is 100% within sampling error.
+
 The bonus round is budgeted rather than tuned by feel. Putting a symbol that pays
 nothing on all five strips costs the base game about six points of RTP, so the
 round has to hand back roughly what the strips took — around eight times the
@@ -115,15 +147,22 @@ src/
   game/
     rng.js         deterministic PRNG, sub-streams, game-number formatting
     symbols.js     symbol set, reel strips, paytable, paylines
-    engine.js      spin resolution, win evaluation, bankroll and feature state
+    engine.js      spin resolution, win evaluation, bankroll, feature and
+                   gamble state
   render/
     stage.js       renderer, bloom pipeline, lighting, picking
-    reel.js        one drum: geometry, spin/nudge animation
-    symbols3d.js   3D model for each symbol
-    cabinet.js     shroud, bezel, marquee, button deck, neon, win frames
-    dotmatrix.js   particle dot matrix display
+    palette.js     the colours everything else names
     font5x7.js     bitmap font for the marquee
     font4x5.js     the small face, for text stacked over two lines
+    ogl/
+      reel.js      one drum: geometry, spin/nudge animation
+      symbols.js   3D model for each symbol
+      cabinet.js   shroud, bezel, marquee, button deck, neon, win frames
+      dotmatrix.js particle dot matrix display
+      geometry.js  shared primitives, including the cabinet's own
+      material.js  shared material and uniform setup
+      lighting.js  lights and environment
+      bloom.js     the bloom pass
   ui/hud.js        DOM overlay
   audio.js         synthesised sound, no assets
   main.js          round flow tying it together
@@ -170,10 +209,9 @@ and both are easy to reintroduce by accident:
   on the front arc every time the angle changes.
 
 Beyond that: geometry and materials are shared rather than cloned per instance
-(160 reel tiles once meant 160 of each), the 26 marquee bulbs swap between two
-shared materials only when the chase advances, all lit win frames share one
-material so their pulse is a single uniform write, and the HUD caches its element
-lookups instead of re-querying on every sync.
+(160 reel tiles once meant 160 of each), all lit win frames share one material so
+their pulse is a single uniform write, and the HUD caches its element lookups
+instead of re-querying on every sync.
 
 Bloom costs ~1.2 ms and full-resolution rendering ~1.7 ms of the total, so both
 are viable knobs if a target device needs more headroom — drop
@@ -191,38 +229,37 @@ dependency). Current split:
 
 | Asset | Raw | gzip | brotli |
 | --- | --- | --- | --- |
-| `three` chunk | 585 kB | 149 kB | 121 kB |
-| app chunk | 51 kB | 18 kB | 16 kB |
-| CSS | 10 kB | 2.8 kB | 2.4 kB |
+| `index.html` (CSS inlined) | 20 kB | 5.5 kB | 4.6 kB |
+| app chunk | 38 kB | 12.9 kB | 11.6 kB |
+| `stage` chunk (OGL + renderer) | 115 kB | 34.4 kB | 29.6 kB |
+| **Total** | **173 kB** | **53 kB** | **46 kB** |
 
-**Tree-shaking is working.** Loaders, the animation system, audio, skinning and
-most geometry classes are all absent from the build — verified by grepping the
-output. The floor is simply `WebGLRenderer` itself: a trivial three app (renderer,
-one mesh, one light) already costs 519 kB raw / 105 kB brotli, so the entire game
-adds only ~120 kB on top of it. Chasing app-level code size is therefore close to
-pointless; two things that do matter:
+The whole game is 46 kB over the wire, and there are no assets at all: every
+symbol is real geometry built at runtime, the marquee font is a bitmap in source,
+and the sound is synthesised from oscillators. Nothing is fetched but the three
+files above.
 
-- **Compression is worth more than any trimming.** 646 kB raw becomes 140 kB
+That total is what makes the size trade-offs here unusual. Since the renderer is
+OGL rather than a general-purpose engine, there is no large fixed floor to
+amortise, and app code is a real fraction of the bundle rather than a rounding
+error on it — but the fraction that is *game rules* is tiny. `engine.js` and
+`symbols.js` together are under 3 kB brotli, so a feature living purely in them
+costs almost nothing: the gamble, autoplay and win tiers came to 1.7 kB for all
+three. What actually costs bytes is new geometry in `render/ogl/`.
+
+Two things worth keeping in mind:
+
+- **Compression is worth more than any trimming.** 173 kB raw becomes 46 kB
   brotli. A build plugin emits `.gz` and `.br` beside every text asset so a static
   host can serve them directly (`brotli_static` / `gzip_static` in nginx, or the
   equivalent) rather than compressing per request. It compresses the files *after*
-  they are written, because Vite finalises CSS after `generateBundle` and
-  compressing the in-memory asset there silently produces files that do not match
+  they are written, because Vite finalises assets after `generateBundle` and
+  compressing the in-memory copy there silently produces files that do not match
   what is served.
-- **three is split into its own chunk.** First load is a couple of kB worse than
-  one combined file — compression likes a single stream — but a game-code change
-  then re-downloads 16 kB instead of 140 kB.
-
-What is left inside three is genuinely reachable: `WebXRManager` (~12 kB) is
-constructed by the renderer unconditionally, and the shader and uniform paths for
-material types the game never uses are reachable through `ShaderLib` and
-`WebGLPrograms`, which no bundler can shake into. Removing those means patching
-three itself for roughly 10–12 kB brotli — under 10% of transfer — in exchange for
-a pinned fork to maintain. Not currently judged worth it.
-
-Two app-level changes did come out of this: the `RoomEnvironment` map (already
-dialled down to 0.05 intensity) is gone, and the diamond uses
-`MeshStandardMaterial` rather than `MeshPhysicalMaterial`.
+- **The renderer is split into its own chunk**, and deferred until after the HUD
+  has painted. First load is a little worse than one combined file — compression
+  likes a single stream — but a game-code change then re-downloads 12 kB instead
+  of 46 kB, and the control panel is interactive well before the cabinet exists.
 
 ### Responsive layout
 

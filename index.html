@@ -31,6 +31,17 @@
         <span class="feature-note">Click a reel to nudge it down</span>
       </div>
 
+      <!-- The gamble ladder floats for the same reason: it appears between a win
+           and the next spin, and must not reflow the feature column. It never
+           shows at the same time as the nudge card, so they share the spot.
+           Read-only, like the other feature cards - the gamble is played on the
+           cabinet's deck buttons, not here. -->
+      <div class="feature feature-gamble feature-float" id="f-gamble" hidden>
+        <span class="feature-title">Gamble</span>
+        <span class="feature-value" id="f-gamble-value">0.00</span>
+        <span class="feature-note" id="f-gamble-note">Call the card to double it</span>
+      </div>
+
       <!-- Split into two clusters so the cabinet's own 3D button deck stays
            visible and clickable through the gap in the middle. -->
       <footer class="hud-bottom">
@@ -76,7 +87,10 @@
               <button class="wide" id="btn-auto">Auto ×10</button>
             </div>
             <div class="control control-stack">
+              <button class="wide" id="btn-turbo">Turbo</button>
               <button class="wide" id="btn-mute">Sound on</button>
+            </div>
+            <div class="control control-stack">
               <button class="wide" id="btn-credit">+100 credits</button>
             </div>
           </div>
@@ -126,6 +140,7 @@
           <li><b>Bonus</b> pays nothing on a line, but 3 anywhere opens the bonus round: free spins, a winner spinner you stop yourself, or a straight big win.</li>
           <li><b>Nudges</b> are offered on some losing spins — nudge a reel down one symbol to build a win.</li>
           <li><b>Holds</b> let you keep up to four reels for the next spin.</li>
+          <li><b>Gamble</b> after a base-game win up to ×25 the total bet: call the colour of the card to double it, up to four times. The card is an even chance and pays even money, so gambling neither helps nor hurts your return — it only changes the swings.</li>
           <li>Line wins pay left to right on adjacent reels, on played lines only.</li>
         </ul>
         <h3>Fairness</h3>

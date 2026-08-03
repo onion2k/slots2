@@ -10,7 +10,10 @@ import './style.css';
 import { PALETTE } from './render/palette.js';
 import { SlotMachine, stopsForFiveOfAKind } from './game/engine.js';
 import { newGameNumber, formatGameNumber } from './game/rng.js';
-import { SYMBOLS, SYM, STAKE_OPTIONS, LINE_OPTIONS, REEL_COUNT, ROW_COUNT } from './game/symbols.js';
+import {
+  SYMBOLS, SYM, STAKE_OPTIONS, LINE_OPTIONS, REEL_COUNT, ROW_COUNT,
+  GAMBLE_RED, GAMBLE_BLACK,
+} from './game/symbols.js';
 import { Hud } from './ui/hud.js';
 import { Audio } from './audio.js';
 
@@ -24,7 +27,7 @@ const audio = new Audio();
 const machine = new SlotMachine({ credits: 0, stakePerLine: 0.2, lines: 20 });
 
 /** Presentation mode, distinct from the rules engine's own state. */
-let mode = 'idle'; // idle | spinning | nudge | bonus | paying | attract
+let mode = 'idle'; // idle | spinning | nudge | bonus | gamble | paying | attract
 let displayWin = 0;
 let forcedSeed = null;
 let autoLeft = 0;
@@ -36,6 +39,102 @@ let spinnerIndex = 0;
 let spinnerStopped = false;
 /** True only while the winner spinner is cycling and waiting to be stopped. */
 let spinnerLive = false;
+/** Colour the player called this step, or null while the offer is still open. */
+let gambleChoice = null;
+let gambleTaken = false;
+/** True only while a gamble step is open and waiting to be called. */
+let gambleLive = false;
+let turbo = false;
+/** Index into AUTO_COUNTS, or -1 for off. `autoLeft` counts down from it. */
+let autoIndex = -1;
+
+// ---------------------------------------------------------------------------
+// win tiers
+// ---------------------------------------------------------------------------
+
+/**
+ * How a win is celebrated, by what it is worth as a multiple of the total stake.
+ * Highest first; `winTier` walks down and takes the first one that fits, so an
+ * ordinary win falls through to the entry with no threshold at all.
+ *
+ * The machine used to treat 2x and 200x the same above a single 15x cut, which
+ * spent the whole celebration budget on the first tier and left nothing to say
+ * about the rest. Every field here escalates together - the count-up gets longer,
+ * the burst bigger and the fanfare gains a run - because a tier that only changes
+ * the word on the marquee is not a tier the player feels.
+ */
+const WIN_TIERS = [
+  { at: 60, label: 'EPIC WIN', count: 3.4, pulse: 2.4, bump: 0.5, burst: 190, fanfare: 2, mode: 'rainbow' },
+  { at: 25, label: 'MEGA WIN', count: 2.6, pulse: 2.0, bump: 0.4, burst: 140, fanfare: 1, mode: 'rainbow' },
+  { at: 10, label: 'BIG WIN', count: 1.8, pulse: 1.6, bump: 0.3, burst: 90, fanfare: 0, mode: 'rainbow' },
+  { at: 0, label: 'WIN', count: 0.9, pulse: 0, bump: 0, burst: 0, fanfare: -1, mode: 'static' },
+];
+
+/**
+ * The smallest win that gets a celebration, which is also what autoplay stops
+ * on. Derived from the table rather than written down twice, so moving a
+ * threshold cannot leave autoplay stopping on a different cut to the one that
+ * actually throws the party.
+ */
+const CELEBRATED_TIER = Math.min(...WIN_TIERS.filter((t) => t.fanfare >= 0).map((t) => t.at));
+
+function winTier(multiple) {
+  return WIN_TIERS.find((t) => multiple >= t.at) ?? WIN_TIERS[WIN_TIERS.length - 1];
+}
+
+// ---------------------------------------------------------------------------
+// autoplay and turbo
+// ---------------------------------------------------------------------------
+
+/** Auto cycles through these and then back to off. */
+const AUTO_COUNTS = [10, 25, 50];
+
+/**
+ * Turbo shortens the base spin and the win walk - the two things a player who
+ * has seen them a few hundred times is sitting through. Features are left at
+ * full speed deliberately: they are the parts worth watching, and the nudge,
+ * spinner and gamble all run on input timeouts that a blanket scale would
+ * quietly halve along with everything else.
+ */
+const TURBO_SPIN_SCALE = 0.45;
+const TURBO_PRESENT_SCALE = 0.45;
+/** Below this a count-up stops reading as a number climbing at all. */
+const TURBO_COUNT_FLOOR = 0.5;
+
+/** Seconds a reel animation should take, given the turbo setting. */
+const spinTime = (s) => (turbo ? s * TURBO_SPIN_SCALE : s);
+/** Seconds a presentation beat should be held for. */
+const beat = (s) => (turbo ? s * TURBO_PRESENT_SCALE : s);
+
+// ---------------------------------------------------------------------------
+// gamble
+// ---------------------------------------------------------------------------
+
+/** A player who wanders off keeps what is standing rather than losing it. */
+const GAMBLE_TIMEOUT = 9000;
+/** Held while the card is face down, before it is turned over. */
+const GAMBLE_SUSPENSE = 0.9;
+
+/**
+ * The gamble is played on the cabinet's own deck buttons, like nudging and
+ * holding. Only the two ends do anything: they are the two calls, as far apart
+ * as the deck can put them, and everything between them goes dark. Taking the
+ * money stays on the Collect button, where taking money already lives - a third
+ * lit cap in the middle only added a colour the player had to learn.
+ *
+ * Both tint the cap itself, not just the lamp, because here the colour is the
+ * whole message - the deck's moulded blue showing through would leave red and
+ * black as two slightly different shades of the same button.
+ *
+ * Black is a silver-white cap rather than anything approaching black. A cap is
+ * lit from its own colour, so a dark one simply reads as a button that is off,
+ * which is the opposite of what it has to say. Physical machines solve it the
+ * same way, and the marquee points at each one by name.
+ */
+const GAMBLE_ROLES = {
+  0: { call: GAMBLE_RED, color: 0xff2d2d },
+  4: { call: GAMBLE_BLACK, color: 0xdce4ff },
+};
 
 // ---------------------------------------------------------------------------
 // bonus round tuning
@@ -104,7 +203,7 @@ const ATTRACT_MESSAGES = [
 function enterAttract() {
   const banked = machine.collect();
   mode = 'attract';
-  autoLeft = 0;
+  setAuto(-1);
   displayWin = 0;
   attractPhase = 0;
   setForcedSeed(null);
@@ -199,10 +298,18 @@ const hud = new Hud(untilReady({
     // Arming autoplay against an empty machine would leave it primed to spend
     // the credit the moment one arrives.
     if (mode === 'attract') return;
-    autoLeft = autoLeft > 0 ? 0 : 10;
+    // Off -> 10 -> 25 -> 50 -> off. Pressing it part-way through a run steps to
+    // the next size and starts that count again, rather than resuming a
+    // remainder nobody is keeping track of.
+    setAuto(autoIndex + 1 >= AUTO_COUNTS.length ? -1 : autoIndex + 1);
     audio.click();
     if (autoLeft > 0 && mode === 'idle') playRound();
     syncUi();
+  },
+  onTurbo: () => {
+    turbo = !turbo;
+    audio.click();
+    hud.setTurbo(turbo);
   },
   onMute: () => {
     audio.setMuted(!audio.muted);
@@ -228,6 +335,13 @@ const hud = new Hud(untilReady({
       stopSpinner();
       return;
     }
+    // And during a gamble it takes the money off the ladder, which is the same
+    // thing Collect means everywhere else - applied to the amount at risk
+    // rather than the meter.
+    if (mode === 'gamble') {
+      if (gambleLive) gambleTaken = true;
+      return;
+    }
     if (mode !== 'idle' || machine.inFreeSpins || machine.credits <= 0) return;
     enterAttract();
   },
@@ -250,6 +364,19 @@ function untilReady(handlers) {
   return Object.fromEntries(
     Object.entries(handlers).map(([name, fn]) => [name, (...args) => (stage ? fn(...args) : undefined)]),
   );
+}
+
+/** Arm autoplay at AUTO_COUNTS[index], or disarm it entirely at -1. */
+function setAuto(index) {
+  autoIndex = index < 0 || index >= AUTO_COUNTS.length ? -1 : index;
+  autoLeft = autoIndex < 0 ? 0 : AUTO_COUNTS[autoIndex];
+}
+
+/** Called by the two colour buttons, and by the R / B keys. */
+function callGamble(colour) {
+  if (!gambleLive || gambleChoice !== null) return;
+  gambleChoice = colour;
+  audio.click();
 }
 
 function stepOption(options, current, dir, apply) {
@@ -304,6 +431,12 @@ function handleSpinPress() {
 function handleReelPress(index) {
   if (index < 0 || index >= REEL_COUNT) return;
 
+  if (mode === 'gamble') {
+    const role = GAMBLE_ROLES[index];
+    if (gambleLive && role) callGamble(role.call);
+    return;
+  }
+
   if (mode === 'nudge') {
     if (machine.nudgesLeft <= 0 || stage.reels[index].spinning) return;
     machine.nudge(index);
@@ -335,7 +468,7 @@ async function playRound() {
   if (!machine.canSpin()) {
     stage.matrix.show('INSERT CREDIT', { color: PALETTE.red, mode: 'flash', hold: 2, border: 'alarm', priority: 3 });
     audio.lose();
-    autoLeft = 0;
+    setAuto(-1);
     syncUi();
     return;
   }
@@ -387,18 +520,21 @@ async function playRound() {
     running += scatterByReel[i];
     if (held[i]) continue;
 
-    let duration = 1.5 + i * 0.3;
+    // Turbo shortens the ordinary part of the spin only. The anticipation and
+    // bonus tease are added at full length afterwards, so the beat that says
+    // something is coming stands out further in turbo rather than less.
+    let duration = spinTime(1.5 + i * 0.3);
     if (i >= 2 && ahead >= 2) {
       duration += 1.5;
       anticipated = true;
     }
     if (teaseFrom >= 0 && i >= teaseFrom) duration += TEASE_EXTRA_SPIN;
-    stage.reels[i].spinTo(outcome.stops[i], { delay: i * 0.13, duration });
+    stage.reels[i].spinTo(outcome.stops[i], { delay: spinTime(i * 0.13), duration });
     spun.push(i);
   }
 
   if (anticipated) {
-    await wait(2.4);
+    await wait(spinTime(2.4));
     stage.matrix.show('HERE IT COMES', { color: PALETTE.red, mode: 'flash', hold: 2.2, border: 'alarm', priority: 2 });
   }
 
@@ -430,6 +566,19 @@ async function playRound() {
   else if (settled.kind === 'bonus') settled = await runBonusPhase(settled.bonus);
   await presentResult(settled);
 
+  // Autoplay stops on anything the player would have wanted to be there for.
+  // Checked before the gamble, because the gamble is one of those things: a
+  // ladder nobody is watching either stalls the run on its timeout or risks a
+  // win unattended, and neither is a thing to do with someone's credit.
+  const featured = settled.freeSpinsAdded > 0 || !!machine.outcome.bonus
+    || settled.win >= machine.totalStake * CELEBRATED_TIER;
+  if (featured && autoLeft > 0) {
+    setAuto(-1);
+    stage.matrix.show('AUTOPLAY STOPPED', { color: PALETTE.cyan, hold: 1.4, priority: 1 });
+  }
+
+  if (autoLeft === 0 && machine.canGamble()) await runGamblePhase();
+
   machine.ready();
   mode = 'idle';
   paintHolds();
@@ -437,13 +586,21 @@ async function playRound() {
 
   // Free spins run themselves; autoplay only advances in the base game.
   if (machine.inFreeSpins) {
-    await wait(0.9);
+    await wait(beat(0.9));
     playRound();
   } else if (autoLeft > 0) {
+    // Counted down here so the meter reads as spins still to come, including
+    // the one that armed it - "Auto x10" plays ten, not eleven. Running out of
+    // either spins or credit disarms, rather than leaving the button lit over a
+    // run that has quietly stopped.
     autoLeft--;
+    const more = autoLeft > 0 && machine.canSpin();
+    if (!more) setAuto(-1);
     syncUi();
-    await wait(0.7);
-    if (autoLeft >= 0 && machine.canSpin()) playRound();
+    if (more) {
+      await wait(beat(0.7));
+      playRound();
+    }
   }
 }
 
@@ -652,6 +809,103 @@ async function runBigWin(bonus) {
   await wait(0.4);
 }
 
+// ---------------------------------------------------------------------------
+// gamble
+// ---------------------------------------------------------------------------
+
+/**
+ * Double or nothing on the colour of a card, up to GAMBLE_STEPS times.
+ *
+ * The meter is live throughout - the win was already paid in, and each call
+ * moves it - so the player watches the number they are risking rather than a
+ * separate tally that gets reconciled at the end. Walking away, running out of
+ * steps and losing all end the same way: whatever is standing is already in the
+ * meter, and `endGamble` just says how much that was.
+ */
+async function runGamblePhase() {
+  if (!machine.startGamble()) return;
+
+  mode = 'gamble';
+  audio.feature();
+  stage.clearHighlights();
+  stage.matrix.clearQueue();
+  stage.matrix.show('GAMBLE  -  CALL THE CARD ON THE END DECK BUTTONS, OR COLLECT TO TAKE IT', {
+    mode: 'scroll', color: PALETTE.magenta, border: 'party', speed: 36, priority: 2,
+  });
+  syncUi();
+  await wait(1.4);
+
+  while (machine.gambleStepsLeft > 0) {
+    gambleChoice = null;
+    gambleTaken = false;
+    gambleLive = true;
+    syncUi();
+
+    stage.matrix.clearQueue();
+    // The arrows point out at the two lit caps below - the marquee spans the
+    // cabinet, so a line centred on it puts "<- RED" over the left of the deck
+    // and "BLACK ->" over the right, which is where those buttons are.
+    stage.matrix.show(`RISK ${machine.gambleStake.toFixed(2)}\n<- RED  BLACK ->`, {
+      mode: 'stack', color: PALETTE.magenta, hold: GAMBLE_TIMEOUT / 1000, border: 'party', priority: 2,
+    });
+
+    const endsAt = performance.now() + GAMBLE_TIMEOUT;
+    await waitUntil(() => gambleChoice !== null || gambleTaken || performance.now() >= endsAt);
+    gambleLive = false;
+    syncUi();
+    // Taking, or letting it time out, both leave the ladder with the meter as it
+    // stands. Only a call turns a card.
+    if (gambleChoice === null) break;
+
+    const result = machine.gamble(gambleChoice, newGameNumber());
+    stage.matrix.clearQueue();
+    stage.matrix.show('CARD DOWN', { color: PALETTE.cyan, mode: 'flash', hold: GAMBLE_SUSPENSE, border: 'alarm', priority: 2 });
+    audio.card();
+    await wait(GAMBLE_SUSPENSE);
+
+    const colour = result.card === GAMBLE_RED ? PALETTE.red : PALETTE.cyan;
+    stage.matrix.clearQueue();
+
+    if (result.won) {
+      audio.win(3);
+      stage.pulse(1.2);
+      stage.matrix.burst(70, colour);
+      stage.matrix.show(`${result.card.toUpperCase()}\n${result.amount.toFixed(2)}`, {
+        mode: 'stack', color: PALETTE.green, hold: 1.6, border: 'party', priority: 2,
+      });
+      hud.flashWin();
+      syncUi();
+      await wait(1.5);
+      continue;
+    }
+
+    audio.lose();
+    stage.matrix.show(`${result.card.toUpperCase()}\nGAMBLE LOST`, {
+      mode: 'stack', color: PALETTE.red, hold: 2.0, border: 'alarm', priority: 3,
+    });
+    syncUi();
+    await wait(1.8);
+    break;
+  }
+
+  gambleLive = false;
+  const taken = machine.endGamble();
+
+  // The meter has been live the whole way up the ladder, so it already reads the
+  // right figure; this just stops `paying` from putting the pre-gamble count-up
+  // back on screen underneath the announcement.
+  displayWin = taken;
+  mode = 'paying';
+  stage.matrix.clearQueue();
+  syncUi();
+
+  if (taken > 0) {
+    showTotal('TAKEN', taken, { color: PALETTE.gold, hold: 1.6, border: 'party', priority: 1 });
+    audio.win(4);
+    await wait(1.2);
+  }
+}
+
 /** Runs the nudge feature and returns the settled result once it is over. */
 async function runNudgePhase(count) {
   mode = 'nudge';
@@ -695,7 +949,7 @@ async function presentResult(result) {
     } else {
       stage.matrix.show('NO WIN', { color: PALETTE.red, hold: 1.0 });
     }
-    await wait(machine.holdsAvailable ? 1.2 : 0.5);
+    await wait(beat(machine.holdsAvailable ? 1.2 : 0.5));
     if (result.freeSpinsEnded) await announceFreeSpinTotal(result);
     return;
   }
@@ -712,18 +966,18 @@ async function presentResult(result) {
     // the big face fits across the panel, and a win line wants reading at a
     // glance rather than scrolling past.
     stage.matrix.show(`LINE ${w.line + 1}  ${w.count} ${def.name.toUpperCase()}\n${w.amount.toFixed(2)}`, {
-      mode: 'stack', color: PALETTE.gold, hold: 1.0, border: 'chase', priority: 1,
+      mode: 'stack', color: PALETTE.gold, hold: beat(1.0), border: 'chase', priority: 1,
     });
     audio.win(i);
     stage.pulse(0.4);
-    await wait(0.85);
+    await wait(beat(0.85));
   }
 
   if (result.scatterCount >= 3 && !skipRequested) {
     stage.highlightCells(machine.outcome.score.scatterCells, 0xffe066);
-    stage.matrix.show(`${result.scatterCount} SCATTERS`, { color: PALETTE.gold, mode: 'flash', hold: 1.2, border: 'party', priority: 1 });
+    stage.matrix.show(`${result.scatterCount} SCATTERS`, { color: PALETTE.gold, mode: 'flash', hold: beat(1.2), border: 'party', priority: 1 });
     audio.win(4);
-    await wait(1.0);
+    await wait(beat(1.0));
   }
 
   // Everything lit at once for the total.
@@ -732,16 +986,22 @@ async function presentResult(result) {
   if (allCells.length) stage.highlightCells(allCells, 0xffd54f);
 
   if (result.win > 0) {
-    const label = multiple >= 40 ? 'MEGA WIN' : multiple >= 15 ? 'BIG WIN' : 'WIN';
-    if (multiple >= 15) {
-      audio.bigWin();
-      stage.pulse(1.6);
-      stage.bump(0.3);
-      stage.matrix.burst(90);
-      stage.matrix.show(label, { mode: 'rainbow', hold: 1.4, border: 'party', priority: 2 });
+    const tier = winTier(multiple);
+    // The bottom tier has no fanfare at all, which is what leaves the celebration
+    // meaning something on the three above it. The label still goes up with the
+    // total, so an ordinary win is announced, just not thrown a party.
+    if (tier.fanfare >= 0) {
+      audio.fanfare(tier.fanfare);
+      stage.pulse(tier.pulse);
+      stage.bump(tier.bump);
+      stage.matrix.burst(tier.burst);
+      stage.matrix.show(tier.label, { mode: 'rainbow', hold: beat(1.4), border: 'party', priority: 2 });
     }
-    await countUp(result.win, multiple >= 15 ? 1.6 : 0.9);
-    showTotal(label, result.win, { color: PALETTE.gold, mode: multiple >= 15 ? 'rainbow' : 'static', hold: 1.6, border: 'party', priority: 1 });
+    // Turbo shortens the count-up but never to nothing: a win that snaps to its
+    // total is not one the player watched arrive, and the tiers are built on
+    // that climb taking noticeably longer the more there is to count.
+    await countUp(result.win, Math.max(turbo ? TURBO_COUNT_FLOOR : 0, beat(tier.count)));
+    showTotal(tier.label, result.win, { color: PALETTE.gold, mode: tier.mode, hold: 1.6, border: 'party', priority: 1 });
     hud.flashWin();
   }
 
@@ -758,7 +1018,7 @@ async function presentResult(result) {
 
   if (result.freeSpinsEnded) await announceFreeSpinTotal(result);
 
-  await wait(skipRequested ? 0 : 0.5);
+  await wait(skipRequested ? 0 : beat(0.5));
 }
 
 /**
@@ -836,32 +1096,65 @@ function syncUi() {
       : mode === 'nudge' ? 'Done'
         : mode === 'paying' ? 'Skip'
           : machine.inFreeSpins ? 'Free' : 'Spin',
-    collectEnabled: !!stage && (spinnerLive || (mode === 'idle' && !machine.inFreeSpins && machine.credits > 0)),
-    collectLabel: spinnerLive ? 'Stop' : 'Collect',
-    collectArmed: spinnerLive,
+    // The two features that wait on a press keep Collect lit and rename it to
+    // whatever the press means there; Spin goes dark for both, so there is one
+    // obvious button and it is the one the feature is asking about.
+    collectEnabled: !!stage && (spinnerLive || gambleLive
+      || (mode === 'idle' && !machine.inFreeSpins && machine.credits > 0)),
+    collectLabel: spinnerLive ? 'Stop' : gambleLive ? 'Take' : 'Collect',
+    collectArmed: spinnerLive || gambleLive,
     autoplay: autoLeft > 0,
     autoLeft,
+    turbo,
+    gambleLive,
+    gambleStake: machine.gambleStake,
+    gambleStepsLeft: machine.gambleStepsLeft,
   };
   hud.sync(machine, ui);
   if (!stage) return;
 
-  // Attract mode runs a lamp round the deck; otherwise the reel buttons only
-  // light for the feature that is actually asking for a pick.
   const chase = attract ? Math.floor(attractPhase * ATTRACT_CHASE_HZ) % REEL_COUNT : -1;
-  const canPickReel = mode === 'nudge' || (mode === 'idle' && machine.holdsAvailable);
-  for (let i = 0; i < REEL_COUNT; i++) {
-    // The cap colour is eased towards its target every frame, so only the lamp
-    // actually on the chase gets the amber - handing every button amber at once
-    // washes the whole deck and the sequence stops reading.
-    const onChase = attract && i === chase;
-    stage.setButton(`reel-${i}`, {
-      // Lamps only glow on an enabled button, so attract keeps them live even
-      // though pressing one does nothing until the machine has credit.
-      enabled: attract || canPickReel,
-      lit: attract ? onChase : mode === 'nudge' ? true : machine.heldReels[i],
-      color: onChase || mode === 'nudge' ? 0xffc400 : machine.heldReels[i] ? 0xff2bd6 : 0x1f6feb,
-    });
+  for (let i = 0; i < REEL_COUNT; i++) stage.setButton(`reel-${i}`, deckButton(i, attract, chase));
+}
+
+/** Deck lamp colours, by what the button is being asked to do. */
+const LAMP_ACTIVE = 0xffc400;
+const LAMP_HELD = 0xff2bd6;
+const LAMP_IDLE = 0x1f6feb;
+
+/**
+ * What one deck button is doing right now.
+ *
+ * Three features and the attract chase all share these five buttons, so each
+ * one's state is worked out here rather than as a stack of ternaries inside the
+ * sync loop. Lamps only glow on an enabled button, which is why attract keeps
+ * them live even though pressing one does nothing until the machine has credit.
+ */
+function deckButton(i, attract, chase) {
+  if (attract) {
+    // Only the lamp actually on the chase gets the amber: handing every button
+    // amber at once washes the whole deck and the sequence stops reading.
+    const onChase = i === chase;
+    return { enabled: true, lit: onChase, color: onChase ? LAMP_ACTIVE : LAMP_IDLE };
   }
+
+  // A gamble lights the two ends and nothing else, so the middle three are dead
+  // caps with money up - there is nothing there to press by mistake.
+  if (gambleLive) {
+    const role = GAMBLE_ROLES[i];
+    return role
+      ? { enabled: true, lit: true, color: role.color, tint: true }
+      : { enabled: false, lit: false, color: LAMP_IDLE };
+  }
+
+  if (mode === 'nudge') return { enabled: true, lit: true, color: LAMP_ACTIVE };
+
+  const held = machine.heldReels[i];
+  return {
+    enabled: mode === 'idle' && machine.holdsAvailable,
+    lit: held,
+    color: held ? LAMP_HELD : LAMP_IDLE,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -874,6 +1167,7 @@ function initialBoard() {
 }
 
 hud.setMuted(false);
+hud.setTurbo(turbo);
 syncUi();
 
 // The control bar's height changes as it wraps, so feed it back to the stage and
