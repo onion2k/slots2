@@ -53,11 +53,18 @@ const C = SYM.CHERRY, L = SYM.LEMON, G = SYM.GRAPE, B = SYM.BELL,
   R = SYM.BAR, S7 = SYM.SEVEN, D = SYM.DIAMOND, W = SYM.WILD, SC = SYM.SCATTER,
   BO = SYM.BONUS;
 
+// Two of the five strips (reels 2 and 4) carry a second bonus symbol; the
+// other three keep one, as before. See the note on BONUS_INDEX below for why
+// a strip can carry more than one at all. Each pair sits at least six
+// positions apart, circularly, and at least six clear of that strip's
+// scatter: the window only ever spans three consecutive positions, so
+// anything four or more apart can never show twice at once, and this leaves
+// a wide margin either side of that floor.
 export const REEL_STRIPS = [
   [C, L, B, G, S7, C, R, L, D, G, C, B, L, SC, G, R, C, S7, L, B, G, C, D, L, R, G, B, C, BO, S7, G, R],
-  [L, G, BO, B, R, S7, L, W, G, C, D, B, L, G, SC, R, C, S7, G, L, B, D, C, R, L, G, B, W, C, S7, L, G],
+  [L, G, BO, B, R, S7, L, W, G, C, D, B, L, G, SC, R, C, S7, G, L, B, D, C, R, BO, G, B, W, C, S7, L, G],
   [G, C, R, L, B, D, G, S7, C, W, L, B, G, R, SC, C, L, D, G, B, S7, L, C, R, G, W, B, BO, C, G, D, S7],
-  [B, L, G, BO, S7, R, B, W, L, D, G, C, B, L, SC, S7, G, R, C, L, B, D, G, S7, C, W, L, R, B, G, C, L],
+  [B, L, G, BO, S7, R, B, W, L, D, G, C, B, L, SC, S7, G, R, C, L, B, D, G, S7, BO, W, L, R, B, G, C, L],
   [R, C, L, B, G, D, S7, C, R, L, G, B, SC, C, S7, L, D, G, R, B, C, L, G, S7, C, B, BO, R, G, D, C, S7],
 ];
 
@@ -106,11 +113,21 @@ export const BONUS_TRIGGER = 3;
  * the middle at around six times the stake, which is what let it be added by
  * taking a slot from the spinner and one from the free spins rather than by
  * re-tuning anything.
+ *
+ * The other three kinds have a value dial - the cell ladder, the spinner
+ * prizes, the free-spin count - that came down when the round started opening
+ * more often (see REEL_STRIPS). The big win does not: it is always a real five
+ * of a kind at the paytable's own price, and shrinking that would mean either
+ * a smaller combo than "five of a kind" is supposed to be or a cut to the base
+ * paytable's top end, neither of which this prize should cost. So its slot
+ * count is what moved instead, roughly halved against the other three, which
+ * leaves its absolute frequency close to where it always was even though the
+ * round around it now opens noticeably more often.
  */
 export const BONUS_KINDS = [
-  'spinner', 'spinner', 'spinner', 'spinner',
-  'freeSpins', 'freeSpins', 'freeSpins',
-  'holdSpin', 'holdSpin',
+  'spinner', 'spinner', 'spinner', 'spinner', 'spinner', 'spinner', 'spinner', 'spinner',
+  'freeSpins', 'freeSpins', 'freeSpins', 'freeSpins', 'freeSpins', 'freeSpins',
+  'holdSpin', 'holdSpin', 'holdSpin', 'holdSpin',
   'bigWin',
 ];
 
@@ -118,15 +135,23 @@ export const BONUS_KINDS = [
  * Free spins the bonus can grant. Short next to the scatter's 8/12/20, because
  * these are guaranteed rather than won: at the triple multiplier each one is
  * worth a bit over twice the total stake.
+ *
+ * Trimmed from [3, 4] alongside every other value below when the round started
+ * triggering about two and a half times as often - see the note on
+ * REEL_STRIPS. Each entry still buys a real free spin rather than a token one.
  */
-export const BONUS_FREE_SPINS = [3, 4];
+export const BONUS_FREE_SPINS = [2, 3];
 
 /**
  * Winner-spinner prizes as multiples of the total stake, cheapest first. The
  * player stops the cycle themselves, so this list is the only thing bounding the
  * round: the top prize sets what perfect play is worth, not the average.
+ *
+ * Scaled down from [1, 2, 3, 4, 5, 6, 8] for the same reason as the free-spin
+ * count above - the round now opens more often, so what it pays per visit had
+ * to come down to keep RTP where it was budgeted.
  */
-export const SPINNER_PRIZES = [1, 2, 3, 4, 5, 6, 8];
+export const SPINNER_PRIZES = [0.5, 0.75, 1, 1.25, 1.75, 2, 2.5];
 
 /**
  * Big-win targets. Both are on all five strips, so five of a kind is actually
@@ -165,14 +190,19 @@ export const GRID_LOCK_CHANCE = 0.1;
  * the draw, so most cells are small change and the round is built out of the
  * few that are not - a grid of nothing but top values would pay more than the
  * strips ever took.
+ *
+ * Roughly halved from its first cut - [0.2 x6, 0.3 x4, 0.5 x4, 1 x3, 2 x2, 5]
+ * - once two of the five strips gained a second bonus symbol and the round
+ * started opening about two and a half times as often. See the note on
+ * REEL_STRIPS: the shape of the ladder is unchanged, only its scale.
  */
 export const GRID_VALUES = [
-  0.2, 0.2, 0.2, 0.2, 0.2, 0.2,
+  0.1, 0.1, 0.1, 0.1, 0.1, 0.1,
+  0.2, 0.2, 0.2, 0.2,
   0.3, 0.3, 0.3, 0.3,
-  0.5, 0.5, 0.5, 0.5,
-  1, 1, 1,
-  2, 2,
-  5,
+  0.5, 0.5, 0.5,
+  1, 1,
+  2,
 ];
 
 /**
@@ -210,14 +240,18 @@ export const GRID_SEEDS = { major: 8, grand: 80 };
 export const GRID_RATES = { major: 0.0015, grand: 0.0025 };
 
 /**
- * The strip index of each reel's bonus symbol, found once at load rather than
- * written down: the strips are the source of truth, and a hand-copied table
- * would quietly rot the first time one was edited.
+ * The strip indices of each reel's bonus symbols, found once at load rather
+ * than written down: the strips are the source of truth, and a hand-copied
+ * table would quietly rot the first time one was edited.
  *
- * Exactly one per strip, which is what caps the round at one new lock per reel
- * per respin - see the note on REEL_STRIPS above.
+ * Two per strip rather than one, and it still caps the round at one new lock
+ * per reel per respin: they are spaced far enough apart (see the note on
+ * REEL_STRIPS) that the three-row window can never show both at once, so a
+ * reel showing its bonus symbol at all is still showing exactly one of them.
  */
-export const BONUS_INDEX = REEL_STRIPS.map((strip) => strip.indexOf(SYM.BONUS));
+export const BONUS_INDEX = REEL_STRIPS.map((strip) => (
+  strip.map((s, i) => (s === SYM.BONUS ? i : -1)).filter((i) => i >= 0)
+));
 
 // ---------------------------------------------------------------------------
 // gamble

@@ -207,10 +207,12 @@ function drawBonus(rng, stakePerLine, lines, stops, bonusCells) {
  * Any lock buys the counter back to `GRID_RESPINS`; running it to zero ends the
  * round, and filling all fifteen cells pays the grand on top.
  *
- * One bonus symbol per strip is what shapes this: a reel can only show it at one
- * row at a time, so a reel locks at most one cell per respin, and a reel with
- * nothing left to lock has no reason to turn at all. Both fall out of the drums
- * rather than being rules imposed on them.
+ * A strip carries two bonus symbols now rather than one, spaced far enough
+ * apart that the window can never show both together - so a reel can still
+ * only show its bonus symbol at one row at a time, locks at most one cell per
+ * respin, and a reel with nothing left to lock has no reason to turn at all.
+ * All three still fall out of the drums rather than being rules imposed on
+ * them; only how often the drums offer the chance has changed.
  *
  * Every respin carries the stops it lands on, so the reels show the round rather
  * than illustrating it: a reel that locks lands its bonus symbol in the cell
@@ -249,7 +251,11 @@ function drawHoldSpin(rng, stakePerLine, lines, bonusCells, fromStops) {
       if (!free[reel].length) continue;
       if (rng.chance(GRID_LOCK_CHANCE)) {
         const row = free[reel][rng.int(free[reel].length)];
-        stops[reel] = BONUS_INDEX[reel] - (1 - row);
+        // Either of the strip's two bonus symbols does the job - a full spin
+        // covers about a revolution regardless of which one it lands on, so
+        // there is nothing to gain from favouring one over the other.
+        const bonusIndex = BONUS_INDEX[reel][rng.int(BONUS_INDEX[reel].length)];
+        stops[reel] = bonusIndex - (1 - row);
         locks.push(cells.length);
         lock(reel, row);
       } else {
@@ -291,7 +297,8 @@ function missStop(rng, reel) {
 
 function windowShowsBonus(reel, stop) {
   const len = stripLength(reel);
-  return visibleIndices(stop).some((i) => (((i % len) + len) % len) === BONUS_INDEX[reel]);
+  const norm = (i) => (((i % len) + len) % len);
+  return visibleIndices(stop).some((i) => BONUS_INDEX[reel].includes(norm(i)));
 }
 
 /**

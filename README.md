@@ -40,7 +40,7 @@ to right on adjacent reels, on played lines only.
 - **Free spins** multiply every line win by ×3 and can retrigger. They play
   themselves and report the total won at the end.
 - **Bonus** pays nothing on a line. Three anywhere opens the bonus round, about
-  1 spin in 140. The second one to land drops the remaining reels into slow
+  1 spin in 58. The second one to land drops the remaining reels into slow
   motion under a camera push-in; if the third never arrives, the machine says so.
   The round is one of four, drawn from the game number:
   - **Free spins** — 3 or 4, played out at the usual triple multiplier.
@@ -52,12 +52,13 @@ to right on adjacent reels, on played lines only.
   - **Hold and spin** — the three symbols that opened the round lock where they
     landed, each carrying a cash prize, and you get three respins. Every bonus
     symbol that lands locks a cell and buys the count back to three; run out and
-    the pot is yours, fill all fifteen and the **grand** pays ×50 the total bet on
-    top. One bonus symbol per strip means a reel can only lock one cell per
-    respin, and a reel with all three cells locked stops turning altogether — so
-    how close the grid is to full is written on the machine itself. A typical
-    round fills about seven cells. Twelve takes the **major** meter and all
-    fifteen takes the **grand** — see below.
+    the pot is yours. Every strip carries its bonus symbol at two positions
+    rather than one, spaced apart so a reel can still only show it on one row at
+    a time — a reel can lock at most one cell per respin, and a reel with all
+    three cells locked stops turning altogether, so how close the grid is to
+    full is still written on the machine itself. A typical round fills about
+    seven cells. Twelve takes the **major** meter and all fifteen takes the
+    **grand** — see below.
   - **Big win** — the reels spin straight to five of a kind on the centre line.
 - **Nudges** are offered on some losing spins. Pick reels to step down one symbol
   at a time; the display shows what the board is worth as you go.
@@ -76,9 +77,9 @@ to right on adjacent reels, on played lines only.
   thing on the machine that is always building. It carries the grid — fifteen
   cells showing what each locked one is worth as a multiple of the total bet —
   and the two **progressive meters**, which take a slice of every bet and climb
-  on every spin. Twelve cells takes the major, about one spin in 8,400, carrying
-  around ×21 the bet. All fifteen takes the grand, about one spin in 120,000,
-  carrying somewhere near ×370. Both drop back to a seed when they land, and both
+  on every spin. Twelve cells takes the major, about one spin in 3,400, carrying
+  around ×13 the bet. All fifteen takes the grand, about one spin in 36,000,
+  carrying somewhere near ×170. Both drop back to a seed when they land, and both
   survive a reload.
 - Anticipation: if two scatters are already showing, the reel that could complete
   the trigger spins on for an extra beat.
@@ -143,13 +144,13 @@ their free spins and reports RTP, hit rate and feature frequency. Current model:
 
 | | |
 | --- | --- |
-| RTP | ~96.0% |
-| RTP ceiling | ~97.2% |
-| Major meter | ~1 in 8,400 spins, ~×21 the bet |
-| Grand meter | ~1 in 120,000 spins, ~×370 the bet |
-| Hit rate | ~50% |
+| RTP | ~96.9% |
+| RTP ceiling | ~97.8% |
+| Major meter | ~1 in 3,400 spins, ~×13 the bet |
+| Grand meter | ~1 in 36,000 spins, ~×170 the bet |
+| Hit rate | ~49% |
 | Free spins | ~1 in 140 spins |
-| Bonus round | ~1 in 140 spins |
+| Bonus round | ~1 in 58 spins |
 | Nudge offers | ~11% of spins |
 | Hold offers | ~10% of spins |
 
@@ -175,7 +176,7 @@ round and leads, the big win is the most expensive prize on the machine and is
 the rarest way in. Changing a prize table without re-running the simulation will
 put the machine over 100%; that is how the first cut of this feature came out.
 
-Hold and spin was added the same way, and paid for the same way: it sits at about
+Hold and spin was added the same way, and paid for the same way: it sat at about
 five and a half times the total stake per round in cells, which is what the
 spinner and the guaranteed free spins average between them, so taking one weight
 from each left RTP where it was. Its three constants pull against each other —
@@ -184,9 +185,55 @@ grid fills, all at once, and the last two climb steeply either side of the chose
 value — so the simulation reports the round's average and its fill rate directly
 rather than leaving them to be inferred from the RTP line.
 
+The trigger was later the thing that felt wrong rather than the round itself: at
+3+ bonus symbols and one per strip, the bonus round only opened about once in
+142 spins, rarely enough that most sessions barely saw it. Lowering
+`BONUS_TRIGGER` to 2 was tried first and rejected - it moves the trigger
+frequency by a full order of magnitude (measured at 1 in 14), which would have
+meant cutting every bonus value by roughly the same amount to keep RTP in
+budget, and a bonus round paying a tenth of what it used to isn't a bonus round
+worth watching, however often it shows up. The trigger itself stayed at 3.
+
+Instead, two of the five strips gained a second bonus symbol (see the note on
+`REEL_STRIPS` in [`symbols.js`](src/game/symbols.js)), spaced at least six
+positions from the first and from that strip's scatter so the three-row window
+can never show two at once - the physical fact the whole round leans on, that a
+reel can show its bonus symbol at only one row at a time, is unchanged. Doubling
+*every* strip was tried first and also rejected - it moved the trigger to about
+1 in 21, still roughly seven times more often, a jump nearly as blunt as the
+threshold change it replaced. Two strips landed the trigger at about 1 in 58,
+roughly two and a half times more often, which is the moderate change the
+threshold couldn't offer and one the density can be tuned to any degree by
+choosing how many strips carry the second symbol.
+
+Frequency multiplied by unchanged values would have meant RTP well over 100% -
+measured at 103%, ceiling past 105% - so `GRID_VALUES`, `SPINNER_PRIZES` and
+`BONUS_FREE_SPINS` all came down by roughly the same two-and-a-half-times
+factor the trigger moved by, and hold and spin now averages about **×2.7** the
+total stake per round rather than ×5.5. The big win got a different treatment:
+it is always a genuine five of a kind at the paytable's own price, and
+shrinking that would mean either a smaller combo than "five of a kind" is
+supposed to be or a cut to the paytable's own top end - so instead of scaling
+its value, its share of `BONUS_KINDS` was roughly halved, leaving its absolute
+frequency close to where it always was even though the round around it now
+opens much more often. The result lands about a point above the original
+budget (~96.9% against ~95.9%) rather than exactly on it - a deliberate small
+trade for a bonus round that actually shows up, held there because trimming
+the ladder any further started flattening it into a handful of near-identical
+values rather than a real one.
+
+Unlike the paytable trim below, this one is not free on hit rate: a bonus
+symbol pays nothing on a line and stops a run cold, so doubling how many of
+them sit on two of the strips doubles that specific cost too, and hit rate
+comes out at ~49% against the ~50% it was before. Small, and paid for by the
+same budget as everything else above, but worth being honest about rather than
+folding into the same "nothing else moved" story as the paytable trim.
+
 The progressive meters could not be paid for that way, and measuring first is
-what showed it. The fixed ×50 grand they replaced was worth **0.040%** of every
-bet, and the whole hold-and-spin round only **0.802%** — while a meter has to
+what showed it. At the time they were added - before the trigger retune above,
+so against the round's original ~5.5x-per-round average - the fixed ×50 grand
+they replaced was worth **0.040%** of every bet, and the whole hold-and-spin
+round only **0.802%** — while a meter has to
 move by about 0.4% of stake per spin or it is a number that never appears to
 change. Funding it from inside the round would have left the cells paying
 nothing, so it came out of the paytable instead: grape ×4 from 30 to 28 and bell
