@@ -185,10 +185,13 @@ const GRID_LOCK_BEAT = 0.55;
  * the point is that a player can see a good grid from across the room without
  * reading a single number off it.
  */
+// Thresholds against GRID_VALUES, which now tops out at 2 rather than 5 - see
+// the note on REEL_STRIPS. Rescaled with it, so the top band is still the top
+// value on the ladder rather than a colour nothing can ever reach.
 const GRID_BANDS = [
-  { at: 5, color: 0xff2bd6, dots: PALETTE.magenta },
-  { at: 2, color: 0xffd54f, dots: PALETTE.gold },
-  { at: 1, color: 0x00e5ff, dots: PALETTE.cyan },
+  { at: 2, color: 0xff2bd6, dots: PALETTE.magenta },
+  { at: 1, color: 0xffd54f, dots: PALETTE.gold },
+  { at: 0.3, color: 0x00e5ff, dots: PALETTE.cyan },
   { at: 0, color: 0xff5a1f, dots: PALETTE.amber },
 ];
 
