@@ -136,6 +136,15 @@
         </label>
         <div class="rng-history" id="seed-history"></div>
       </div>
+      <!-- The meters are the one thing here that survives a reload, so they are
+           also the one thing that needs a way back to the start. -->
+      <div class="rng-box">
+        <span class="rng-label">Progressives</span>
+        <span class="rng-value" id="m-progressives">—</span>
+        <div class="rng-actions">
+          <button class="mini" id="btn-progressive-reset" title="Drop both meters back to their seed">Reset meters</button>
+        </div>
+      </div>
     </aside>
 
     <div class="modal" id="paytable" hidden>

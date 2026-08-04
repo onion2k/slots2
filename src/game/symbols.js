@@ -65,8 +65,16 @@ export const REEL_STRIPS = [
 export const PAYTABLE = {
   [SYM.CHERRY]: [5, 15, 50],
   [SYM.LEMON]: [6, 18, 60],
-  [SYM.GRAPE]: [10, 30, 90],
-  [SYM.BELL]: [12, 50, 150],
+  // Grape x4 and bell x4 are a step and a half under where the rest of the table
+  // sits, and deliberately: the two of them fund the progressive meters, which
+  // have to come from the base game because the bonus round has nothing like
+  // enough to spare. See the note in the README - the trim is worth about 0.6
+  // points of RTP, the meters hand exactly that back, and it went here rather
+  // than onto a headline prize because the headline prizes are too rare to
+  // fund anything. A step off diamond x5 saves 0.0014 points; funding this from
+  // there would have meant cutting 1000 to about 570.
+  [SYM.GRAPE]: [10, 28, 90],
+  [SYM.BELL]: [12, 48, 150],
   [SYM.BAR]: [18, 75, 240],
   [SYM.SEVEN]: [30, 125, 500],
   [SYM.DIAMOND]: [50, 250, 1000],
@@ -168,12 +176,38 @@ export const GRID_VALUES = [
 ];
 
 /**
- * Paid on top for filling all fifteen cells, as a multiple of the total stake.
- * About one round in a hundred and twenty gets there - rare enough to be the
- * thing a player remembers, often enough to be worth watching a nearly-full grid
- * for.
+ * Cells that take each progressive meter. Both are read off the count the round
+ * already produces, so the feature needed no new rule to hang them on: the major
+ * lands on one round in twelve and the grand on one in a hundred and fifty-six,
+ * which is one spin in 8,400 and one in 109,000.
  */
-export const GRID_GRAND = 50;
+export const GRID_TIERS = { major: 12, grand: 15 };
+
+/**
+ * Where each meter starts, as a multiple of the total bet, and what share of
+ * every bet it takes.
+ *
+ * The seeds are not free - a seeded pot pays `seed + rate x interval` every time
+ * it lands, so the seed alone costs `seed / interval` on top of the rate. The
+ * two meters measure at 0.25 and 0.32 points against the 0.598 the paytable trim
+ * took out, which is what makes the whole exercise a transfer rather than a
+ * giveaway. Both halves are measured, not asserted: `npm run simulate` plays the
+ * meters rather than valuing them, because what a meter pays depends on how long
+ * it has been since it last paid.
+ *
+ * In practice the major lands about every 8,400 spins carrying 21x the bet, and
+ * the grand about every 120,000 carrying somewhere near 370x - so the grand is
+ * rarer and far larger than a fixed prize of the same cost could be, which is
+ * the whole point of letting it climb. The grand's figures are the loosest here:
+ * even five million spins only lands it forty-odd times, so treat them as the
+ * right order rather than the right number.
+ *
+ * The rates are also what makes the meters worth looking at: together they move
+ * about 1.6p a spin at the default bet, and proportionally more as it climbs.
+ * Anything much smaller is a number that never appears to change.
+ */
+export const GRID_SEEDS = { major: 8, grand: 80 };
+export const GRID_RATES = { major: 0.0015, grand: 0.0025 };
 
 /**
  * The strip index of each reel's bonus symbol, found once at load rather than

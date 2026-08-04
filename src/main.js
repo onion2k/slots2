@@ -12,8 +12,9 @@ import { SlotMachine, stopsForFiveOfAKind, round2 } from './game/engine.js';
 import { newGameNumber, formatGameNumber } from './game/rng.js';
 import {
   SYMBOLS, SYM, STAKE_OPTIONS, LINE_OPTIONS, REEL_COUNT, ROW_COUNT,
-  GAMBLE_RED, GAMBLE_BLACK, GRID_RESPINS,
+  GAMBLE_RED, GAMBLE_BLACK, GRID_RESPINS, GRID_TIERS,
 } from './game/symbols.js';
+import { Progressives } from './game/progressive.js';
 import { Hud } from './ui/hud.js';
 import { Audio } from './audio.js';
 
@@ -25,6 +26,9 @@ const audio = new Audio();
 // Empty, like a cabinet nobody has played yet: boot drops straight into attract
 // and the player feeds it, rather than the machine handing out a free float.
 const machine = new SlotMachine({ credits: 0, stakePerLine: 0.2, lines: 20 });
+// The meters outlive the session, and are the one thing on the machine not
+// derived from a game number - see the note at the top of progressive.js.
+const progressives = new Progressives(machine.totalStake);
 
 /** Presentation mode, distinct from the rules engine's own state. */
 let mode = 'idle'; // idle | spinning | nudge | bonus | gamble | paying | attract
@@ -39,10 +43,12 @@ let spinnerIndex = 0;
 let spinnerStopped = false;
 /** True only while the winner spinner is cycling and waiting to be stopped. */
 let spinnerLive = false;
-/** Hold-and-spin state, for the feature card while the grid is running. */
+/** Hold-and-spin state, for the feature card and the top box mid-round. */
 let gridPot = 0;
 let gridLocked = 0;
 let gridRespinsLeft = 0;
+/** Locked cells as the top box wants them: `{ reel, row, label, color }`. */
+const gridCells = [];
 /** Colour the player called this step, or null while the offer is still open. */
 let gambleChoice = null;
 let gambleTaken = false;
@@ -180,11 +186,32 @@ const GRID_LOCK_BEAT = 0.55;
  * reading a single number off it.
  */
 const GRID_BANDS = [
-  { at: 5, color: 0xff2bd6 },
-  { at: 2, color: 0xffd54f },
-  { at: 1, color: 0x00e5ff },
-  { at: 0, color: 0xff5a1f },
+  { at: 5, color: 0xff2bd6, dots: PALETTE.magenta },
+  { at: 2, color: 0xffd54f, dots: PALETTE.gold },
+  { at: 1, color: 0x00e5ff, dots: PALETTE.cyan },
+  { at: 0, color: 0xff5a1f, dots: PALETTE.amber },
 ];
+
+/**
+ * A cell's worth for the top box, as a multiple of the total bet with the
+ * leading zero dropped - `.5` rather than `0.50`. Two characters is what the
+ * grid has room for, and it is the same figure at every stake, which cash is
+ * not: a top cell is 1.00 at the minimum bet and 1000.00 at the maximum.
+ */
+function gridLabel(multiple) {
+  if (multiple >= 1) return String(Math.round(multiple));
+  return String(Number(multiple.toFixed(1))).replace(/^0/, '');
+}
+
+/** Push the round and the meters at the top box; it draws from state. */
+function syncTopBox() {
+  if (!stage) return;
+  stage.topBox.setMeters(progressives.pots.major, progressives.pots.grand);
+  stage.topBox.setGrid(gridCells);
+  stage.topBox.setRound(gridLocked > 0
+    ? { pot: gridPot, respinsLeft: gridRespinsLeft, filled: gridLocked }
+    : null);
+}
 /** Unrelated speeds again, so the spinner's drums do not turn as one block. */
 const SPINNER_SPEEDS = [0.26, 0.34, 0.2, 0.3, 0.4];
 /** Seconds a prize is shown for, tightening each step down to the floor. */
@@ -401,6 +428,11 @@ const hud = new Hud(untilReady({
     setForcedSeed(last, true);
   },
   onForceSeed: (value, playNow = false) => setForcedSeed(value, playNow),
+  onResetProgressives: () => {
+    progressives.reset();
+    syncTopBox();
+    syncUi();
+  },
   onReelKey: (index) => handleReelPress(index),
 }));
 
@@ -532,6 +564,13 @@ async function playRound() {
   const held = machine.heldReels.slice();
   const outcome = machine.spin(gameNumber);
   if (!outcome) return;
+
+  // A free spin costs nothing, so it feeds nothing: the meters take their slice
+  // of money actually staked, which is the only thing that keeps them honest.
+  if (!wasFree) {
+    progressives.contribute(machine.totalStake);
+    syncTopBox();
+  }
 
   hud.setSeed(gameNumber);
   mode = 'spinning';
@@ -762,7 +801,9 @@ async function runHoldAndSpin(bonus) {
   gridPot = 0;
   gridLocked = 0;
   gridRespinsLeft = GRID_RESPINS;
+  gridCells.length = 0;
   const free = Array.from({ length: REEL_COUNT }, () => ROW_COUNT);
+  syncTopBox();
 
   // The symbols that opened the round are already sitting on the drums, so they
   // are plaqued where they landed before anything moves.
@@ -811,16 +852,30 @@ async function runHoldAndSpin(bonus) {
   }
 
   stage.matrix.clearQueue();
-  if (bonus.grand > 0) {
+  // The meters are read off the same cell count the round has been showing all
+  // along, so nothing new has to be explained at the end of it: twelve cells
+  // takes the major, all fifteen takes the grand.
+  const tier = bonus.filled >= GRID_TIERS.grand ? 'grand'
+    : bonus.filled >= GRID_TIERS.major ? 'major' : null;
+  const jackpot = tier ? progressives.take(tier) : 0;
+
+  if (tier) {
     audio.fanfare(2);
     stage.pulse(2.4);
     stage.bump(0.5);
-    stage.matrix.burst(190, PALETTE.magenta);
+    stage.matrix.burst(190, tier === 'grand' ? PALETTE.magenta : PALETTE.gold);
+    stage.topBox.burst(90, tier === 'grand' ? PALETTE.magenta : PALETTE.gold);
     stage.matrix.showSequence([
-      { text: 'GRID COMPLETE', mode: 'flash', color: PALETTE.magenta, hold: 1.8, border: 'party', priority: 3 },
-      { text: `GRAND ${bonus.grand.toFixed(2)}`, mode: 'rainbow', hold: 2.2, border: 'party', priority: 3 },
+      {
+        text: tier === 'grand' ? 'GRID COMPLETE' : `${bonus.filled} CELLS`,
+        mode: 'flash', color: PALETTE.magenta, hold: 1.8, border: 'party', priority: 3,
+      },
+      {
+        text: `${tier.toUpperCase()} ${jackpot.toFixed(2)}`,
+        mode: 'rainbow', hold: 2.4, border: 'party', priority: 3,
+      },
     ]);
-    await wait(4.2);
+    await wait(4.4);
   } else {
     audio.bigWin();
     stage.matrix.burst(120, PALETTE.gold);
@@ -828,13 +883,15 @@ async function runHoldAndSpin(bonus) {
     await wait(1.8);
   }
 
-  machine.awardBonusCash(bonus.total);
+  machine.awardBonusCash(bonus.total + jackpot);
   // The pot is the machine's now, and the card goes with it - the win meter is
   // about to count the same money up.
   gridPot = 0;
   gridLocked = 0;
   gridRespinsLeft = 0;
+  gridCells.length = 0;
   stage.clearLockedCells();
+  syncTopBox();
 
   // Put the board back. The drums have wandered a long way from the spin that
   // opened the round, and its line wins are still waiting to be paid - walking
@@ -853,6 +910,10 @@ async function lockGridCell(cell) {
   gridPot = round2(gridPot + cell.value);
   gridLocked++;
   stage.lockCell(cell.reel, cell.row, band.color);
+  // The same cell, twice: a lit plaque on the drum where it landed, and its
+  // value on the top box, tinted to match so the two are obviously one thing.
+  gridCells.push({ reel: cell.reel, row: cell.row, label: gridLabel(multiple), color: band.dots });
+  syncTopBox();
   audio.win(Math.min(4, gridLocked));
   stage.pulse(0.6);
   stage.matrix.show(`${cell.value.toFixed(2)}\nPOT ${gridPot.toFixed(2)}`, {
@@ -1282,6 +1343,7 @@ function syncUi() {
     gridPot,
     gridLocked,
     gridRespinsLeft,
+    progressives: progressives.pots,
   };
   hud.sync(machine, ui);
   if (!stage) return;
@@ -1444,6 +1506,9 @@ async function bootStage() {
   wireCabinetButtons();
   initialBoard();
   trackInsets();
+  // The meters carried over from the last session, so the top box has something
+  // to say before a single spin.
+  syncTopBox();
   // An empty machine has only one sensible resting state, and it is the one the
   // Collect path already builds: drums free-running under "Add credits to start".
   enterAttract();

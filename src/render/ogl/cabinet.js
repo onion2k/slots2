@@ -19,6 +19,12 @@ export const WINDOW_HALF_H = ((ROW_COUNT + 1) * CELL_HEIGHT) / 2;
 export const MATRIX_WINDOW_W = 7.5;
 export const MATRIX_WINDOW_H = 1.45;
 
+/** And the one above it, for the top box. Shorter, and a shade narrower. */
+export const TOPBOX_WINDOW_W = 7.4;
+export const TOPBOX_WINDOW_H = 1.6;
+/** How far the top box sits above the marquee. */
+export const TOPBOX_RISE = 1.95;
+
 /** Cell centre in cabinet space. */
 export function cellPosition(reel, row) {
   return {
@@ -181,6 +187,21 @@ export function buildCabinet({ gl, material, drumRadius, createSymbol }) {
   topTube.setParent(group);
   neonParts.push(topTube);
 
+  // --- top box housing -----------------------------------------------------
+  // The same lip again, higher and shorter, with its own tube capping the
+  // machine. Built from the same helper so the two housings are visibly a pair
+  // rather than two different ideas stacked on each other.
+  const topBoxY = marqueeY + TOPBOX_RISE;
+  const topBoxLip = frameBoxes(gl, geo, chrome, lipOuterW, TOPBOX_WINDOW_H + 0.5, TOPBOX_WINDOW_W, TOPBOX_WINDOW_H, 0.14);
+  for (const m of topBoxLip) { m.position.y += topBoxY; m.position.z += bezelZ + 0.22; m.setParent(group); }
+
+  const crownTubeMat = neonMaterial(material, 0xff2bd6, 1.5);
+  const crownTube = materialMesh(gl, geo('marquee-tube', () => cylinder(0.055, 0.055, outerW + 0.9, 12)), crownTubeMat);
+  crownTube.rotation.z = Math.PI / 2;
+  crownTube.position.set(0, topBoxY + TOPBOX_WINDOW_H / 2 + 0.3, bezelZ + 0.25);
+  crownTube.setParent(group);
+  neonParts.push(crownTube);
+
   // --- button deck --------------------------------------------------------
   const deck = new Transform();
   const deckY = -outerH / 2 - 0.92;
@@ -330,6 +351,6 @@ export function buildCabinet({ gl, material, drumRadius, createSymbol }) {
 
   return {
     group, buttons, interactive, neonParts, frames, frameMaterial, buildPlaques,
-    marqueeY, bezelZ, outerW, outerH, deck,
+    marqueeY, topBoxY, bezelZ, outerW, outerH, deck,
   };
 }

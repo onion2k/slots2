@@ -56,8 +56,8 @@ to right on adjacent reels, on played lines only.
     top. One bonus symbol per strip means a reel can only lock one cell per
     respin, and a reel with all three cells locked stops turning altogether — so
     how close the grid is to full is written on the machine itself. A typical
-    round fills about seven cells; roughly one in a hundred and twenty fills the
-    grid.
+    round fills about seven cells. Twelve takes the **major** meter and all
+    fifteen takes the **grand** — see below.
   - **Big win** — the reels spin straight to five of a kind on the centre line.
 - **Nudges** are offered on some losing spins. Pick reels to step down one symbol
   at a time; the display shows what the board is worth as you go.
@@ -72,6 +72,14 @@ to right on adjacent reels, on played lines only.
   throughout — the win was already paid in and each call moves it — so the
   number on screen is always the one at risk. Taking, letting it time out and
   losing all end the same way, with whatever is standing already banked.
+- **The top box** above the marquee is a second LED panel, and it is the only
+  thing on the machine that is always building. It carries the grid — fifteen
+  cells showing what each locked one is worth as a multiple of the total bet —
+  and the two **progressive meters**, which take a slice of every bet and climb
+  on every spin. Twelve cells takes the major, about one spin in 8,400, carrying
+  around ×21 the bet. All fifteen takes the grand, about one spin in 120,000,
+  carrying somewhere near ×370. Both drop back to a seed when they land, and both
+  survive a reload.
 - Anticipation: if two scatters are already showing, the reel that could complete
   the trigger spins on for an extra beat.
 - **Autoplay** runs 10, 25 or 50 spins and stops on anything worth being there
@@ -91,6 +99,22 @@ it through named sub-streams, so:
 - **Replay** plays the last number again and produces an identical outcome.
 - **Force next** accepts a hex number to play a specific game.
 - The history chips are clickable — each one replays that game.
+
+The progressive meters are the one deliberate exception, and it is worth stating
+plainly rather than leaving to be discovered. A pot depends on how much has been
+played since it last landed, which is not something a game number can know. So a
+replayed round is identical in every respect the game number decides — the same
+cells lock, in the same order, for the same values, off the same reel stops — and
+the cash a meter hands over on top is whatever the machine happens to be holding.
+Nothing in `engine.js` touches them; they live in
+[`progressive.js`](src/game/progressive.js), which is where the exception is
+documented in the code as well.
+
+The meters are money rather than multipliers, so they are not re-sized when the
+bet changes — re-seeding upwards would hand out the difference to anyone who bet
+max once and then dropped back to the minimum. The consequence is that a pot is
+worth relatively more to a small bet than a large one, which is exactly the
+consequence a real machine has.
 
 `Math.random` is never called on the outcome path; the only entropy is
 `crypto.getRandomValues` picking a fresh game number per spin
@@ -120,7 +144,9 @@ their free spins and reports RTP, hit rate and feature frequency. Current model:
 | | |
 | --- | --- |
 | RTP | ~96.0% |
-| RTP ceiling | ~97.0% |
+| RTP ceiling | ~97.2% |
+| Major meter | ~1 in 8,400 spins, ~×21 the bet |
+| Grand meter | ~1 in 120,000 spins, ~×370 the bet |
 | Hit rate | ~50% |
 | Free spins | ~1 in 140 spins |
 | Bonus round | ~1 in 140 spins |
@@ -150,13 +176,36 @@ the rarest way in. Changing a prize table without re-running the simulation will
 put the machine over 100%; that is how the first cut of this feature came out.
 
 Hold and spin was added the same way, and paid for the same way: it sits at about
-six times the total stake per round, which is what the spinner and the guaranteed
-free spins average between them, so taking one weight from each left RTP where it
-was. Its three constants pull against each other — `GRID_LOCK_CHANCE` sets what
-the round pays, how long it runs *and* how often the grid fills, all at once, and
-the last two climb steeply either side of the chosen value — so the simulation
-reports the round's average and its fill rate directly rather than leaving them
-to be inferred from the RTP line.
+five and a half times the total stake per round in cells, which is what the
+spinner and the guaranteed free spins average between them, so taking one weight
+from each left RTP where it was. Its three constants pull against each other —
+`GRID_LOCK_CHANCE` sets what the round pays, how long it runs *and* how often the
+grid fills, all at once, and the last two climb steeply either side of the chosen
+value — so the simulation reports the round's average and its fill rate directly
+rather than leaving them to be inferred from the RTP line.
+
+The progressive meters could not be paid for that way, and measuring first is
+what showed it. The fixed ×50 grand they replaced was worth **0.040%** of every
+bet, and the whole hold-and-spin round only **0.802%** — while a meter has to
+move by about 0.4% of stake per spin or it is a number that never appears to
+change. Funding it from inside the round would have left the cells paying
+nothing, so it came out of the paytable instead: grape ×4 from 30 to 28 and bell
+×4 from 50 to 48, worth **0.598 points**, against **0.57** handed back by the two
+meters. Same machine, same return, the money simply moved out of small frequent
+wins and into a number climbing above the marquee — which is what a real linked
+machine does.
+
+Two things about that trade are easy to get backwards. Hit rate does not move at
+all: how often the base game pays is a function of the reel strips, not the
+paytable, so every winning spin still wins and only the size changed. And the
+trim had to land on frequent entries — a step off diamond ×5 saves 0.0014 points,
+so funding this from the headline prizes would have meant cutting 1000 to about
+570 to raise the same money.
+
+A meter cannot be valued a spin at a time like everything else here, because what
+it pays depends on how long it has been since it last paid. So `simulate.js`
+plays them: it carries both pots across the run, contributes on every spin and
+awards them at the thresholds, and reports what they actually handed back.
 
 ## Layout
 
@@ -167,6 +216,8 @@ src/
     symbols.js     symbol set, reel strips, paytable, paylines
     engine.js      spin resolution, win evaluation, bankroll, feature and
                    gamble state
+    progressive.js the two meters - the one thing not derived from a game
+                   number, kept out of the engine on purpose
   render/
     stage.js       renderer, bloom pipeline, lighting, picking
     palette.js     the colours everything else names
@@ -175,9 +226,11 @@ src/
     ogl/
       reel.js      one drum: geometry, spin/nudge animation
       symbols.js   3D model for each symbol
-      cabinet.js   shroud, bezel, marquee, button deck, neon, win frames,
-                   hold-and-spin plaques
-      dotmatrix.js particle dot matrix display
+      cabinet.js   shroud, bezel, marquee, top box, button deck, neon, win
+                   frames, hold-and-spin plaques
+      dotpanel.js  the LED panel itself: dots, fonts, border, sparkles
+      dotmatrix.js the marquee - a queue of messages over a dot panel
+      topbox.js    the panel above it - a layout drawn from state
       geometry.js  shared primitives, including the cabinet's own
       material.js  shared material and uniform setup
       lighting.js  lights and environment
