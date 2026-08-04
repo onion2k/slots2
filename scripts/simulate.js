@@ -9,6 +9,7 @@ import {
 import { newGameNumber, Rng, formatGameNumber } from '../src/game/rng.js';
 import {
   SCATTER_FREE_SPINS, FREE_SPIN_MULTIPLIER, BONUS_TRIGGER, GAMBLE_STEPS, GAMBLE_RED,
+  GRID_TIERS, GRID_SEEDS, GRID_RATES,
 } from '../src/game/symbols.js';
 
 const spins = Number(process.argv[2] ?? 200000);
@@ -92,9 +93,19 @@ function simulate(count) {
   let gridRespins = 0;
   let gridTop = 0;
 
+  // The progressives, carried across the run exactly as the machine carries
+  // them. They cannot be valued a spin at a time like everything else here -
+  // what a meter pays depends on how long it has been since it last paid - so
+  // the only way to measure them is to play them.
+  const pots = { major: GRID_SEEDS.major * totalStake, grand: GRID_SEEDS.grand * totalStake };
+  const jackpots = { major: { hits: 0, paid: 0 }, grand: { hits: 0, paid: 0 } };
+
   for (let i = 0; i < count; i++) {
     const gameNumber = newGameNumber();
     staked += totalStake;
+
+    pots.major += GRID_RATES.major * totalStake;
+    pots.grand += GRID_RATES.grand * totalStake;
 
     const outcome = resolveSpin({ gameNumber, stakePerLine, lines });
     let roundWin = outcome.score.total;
@@ -129,14 +140,29 @@ function simulate(count) {
         // its value can be read straight off rather than played out - and it
         // adds nothing to the ceiling, which is the same number.
         const { total, filled, cells, spins } = outcome.bonus;
-        bonusValue += total;
-        bonusValueTop += total;
-        roundWin += total;
+        // Twelve cells takes the major, fifteen the grand, and whichever is
+        // taken drops back to its seed.
+        const tier = filled >= GRID_TIERS.grand ? 'grand'
+          : filled >= GRID_TIERS.major ? 'major' : null;
+        let jackpot = 0;
+        if (tier) {
+          jackpot = pots[tier];
+          jackpots[tier].hits++;
+          jackpots[tier].paid += jackpot;
+          pots[tier] = GRID_SEEDS[tier] * totalStake;
+        }
+
+        bonusValue += total + jackpot;
+        bonusValueTop += total + jackpot;
+        roundWin += total + jackpot;
+        // Cells only. The meters are reported on their own below, and folding
+        // them in here would hide the one figure the cell ladder is tuned
+        // against behind a jackpot that lands once in a hundred thousand spins.
         gridValue += total;
         gridCells += cells.length;
         gridRespins += spins.length;
         if (filled === 15) gridFilled++;
-        if (total > gridTop) gridTop = total;
+        if (total + jackpot > gridTop) gridTop = total + jackpot;
       } else {
         const stops = stopsForFiveOfAKind(outcome.bonus.symbol);
         const win = applyStops(outcome, stops).score.total;
@@ -166,7 +192,7 @@ function simulate(count) {
   return {
     staked, won, hits, nudgeOffers, holdOffers, featureTriggers, freeSpinsPlayed, biggest,
     bonusRounds, bonusKinds, bonusValue, bonusValueTop,
-    gridValue, gridCells, gridFilled, gridRespins, gridTop,
+    gridValue, gridCells, gridFilled, gridRespins, gridTop, jackpots,
   };
 }
 
@@ -210,11 +236,22 @@ if (grids > 0) {
   // the figure to tune against is what one round is worth - the others sit at
   // roughly six times the total stake.
   console.log('hold and spin  :', [
-    `${(r.gridValue / grids / totalStake).toFixed(2)}x stake per round`,
+    `${(r.gridValue / grids / totalStake).toFixed(2)}x stake per round in cells`,
     `${(r.gridCells / grids).toFixed(1)} cells over ${(r.gridRespins / grids).toFixed(1)} respins`,
     `grid filled 1 in ${Math.round(grids / Math.max(1, r.gridFilled))} rounds`,
-    `top pot ${(r.gridTop / totalStake).toFixed(0)}x stake`,
+    `biggest round ${(r.gridTop / totalStake).toFixed(0)}x stake`,
   ].join(', '));
+
+  // The meters are the reason the paytable was trimmed, so what they actually
+  // hand back is the number that says whether the trade was fair.
+  for (const tier of ['major', 'grand']) {
+    const j = r.jackpots[tier];
+    console.log(`${tier} meter`.padEnd(15) + ':', j.hits === 0 ? 'never landed in this run' : [
+      `1 in ${Math.round(spins / j.hits)} spins`,
+      `averaging ${(j.paid / j.hits / totalStake).toFixed(0)}x stake`,
+      `${pct(j.paid / r.staked)} of RTP`,
+    ].join(', '));
+  }
 }
 console.log('biggest round  :', `${round2(r.biggest)} (${(r.biggest / totalStake).toFixed(1)}x stake)`);
 console.log('\nnote: RTP above excludes nudge and hold value, which the player controls.');

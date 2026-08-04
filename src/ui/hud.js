@@ -24,6 +24,7 @@ export class Hud {
       seed: $('m-seed'),
       seedInput: $('seed-input'),
       seedHistory: $('seed-history'),
+      progressives: $('m-progressives'),
       spin: $('btn-spin'),
       spinSub: $('btn-spin-sub'),
       collect: $('btn-collect'),
@@ -69,6 +70,7 @@ export class Hud {
     this.el.mute.addEventListener('click', () => this.h.onMute());
     $('btn-credit').addEventListener('click', () => this.h.onAddCredit());
     $('btn-replay').addEventListener('click', () => this.h.onReplay());
+    $('btn-progressive-reset').addEventListener('click', () => this.h.onResetProgressives());
 
     $('btn-paytable').addEventListener('click', () => this.openPaytable());
     $('btn-close-paytable').addEventListener('click', () => { this.el.paytable.hidden = true; });
@@ -207,6 +209,10 @@ export class Hud {
       this.el.gridNote.textContent = ui.gridLocked >= 15
         ? 'Grid complete'
         : `${ui.gridLocked} of 15 — ${left} respin${left === 1 ? '' : 's'} left`;
+    }
+
+    if (ui.progressives) {
+      this.el.progressives.textContent = `${money(ui.progressives.major)} / ${money(ui.progressives.grand)}`;
     }
 
     this.el.auto.classList.toggle('on', !!ui.autoplay);

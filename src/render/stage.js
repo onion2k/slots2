@@ -8,6 +8,7 @@ import { Renderer, Camera, Transform, Geometry, Vec3, Raycast, Vec2 } from 'ogl'
 import { Reel } from './ogl/reel.js';
 import { buildCabinet, cellPosition } from './ogl/cabinet.js';
 import { DotMatrix } from './ogl/dotmatrix.js';
+import { TopBox } from './ogl/topbox.js';
 import { createSymbolFactory } from './ogl/symbols.js';
 import { createMaterialCache, materialMesh } from './ogl/material.js';
 import { createLightUniforms, MAX_POINT_LIGHTS, srgbToLinear } from './ogl/lighting.js';
@@ -19,8 +20,14 @@ import { REEL_COUNT, ROW_COUNT } from '../game/symbols.js';
 // decorative and may run off the edge on narrow viewports.
 const CABINET_WIDTH = 9.8;
 const CABINET_CORE_WIDTH = 8.5;
-const CABINET_HEIGHT = 9.6;
-const CABINET_CENTRE_Y = 0.2;
+// The top box added roughly 1.9 units above the marquee, and there was only 0.8
+// of headroom to give it. Rather than pay for all of that by pulling the camera
+// back - which shrinks the reels along with everything else - most of it comes
+// off the bottom: the plinth already ran a unit and a third past the framed
+// floor and is a decorative box, so raising the centre crops more of the least
+// interesting part of the machine. The fit itself only grew by 1.2.
+const CABINET_HEIGHT = 10.8;
+const CABINET_CENTRE_Y = 1.3;
 const FIT_MARGIN = 1.06;
 
 const POINT_LIGHTS = [
@@ -233,6 +240,12 @@ export class Stage {
     this.matrix = new DotMatrix(this.gl, panelMaterial, { width: 96, height: 16, spacing: 0.075 });
     this.matrix.group.position.set(0, this.cabinet.marqueeY, this.cabinet.bezelZ + 0.34);
     this.matrix.group.setParent(this.scene);
+
+    // The two share a panel material but nothing else: the marquee is a queue of
+    // messages, the top box is a layout. Both are the same LED panel underneath.
+    this.topBox = new TopBox(this.gl, panelMaterial);
+    this.topBox.group.position.set(0, this.cabinet.topBoxY, this.cabinet.bezelZ + 0.34);
+    this.topBox.group.setParent(this.scene);
   }
 
   _buildFloor() {
@@ -507,6 +520,7 @@ export class Stage {
 
     this.camera.perspective({ aspect });
     this.matrix.resize(this.renderer, this.camera);
+    this.topBox.resize(this.renderer, this.camera);
   }
 
   update(dt) {
@@ -516,6 +530,7 @@ export class Stage {
     const reelDt = dt * this._reelScale;
     for (const reel of this.reels) reel.update(reelDt);
     this.matrix.update(dt);
+    this.topBox.update(dt);
 
     // Attract tour first, then the standing idle drift and impact shake on top
     // of wherever it has put the camera.

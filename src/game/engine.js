@@ -12,7 +12,7 @@ import {
   FREE_SPIN_MULTIPLIER, BONUS_TRIGGER, BONUS_KINDS, BONUS_FREE_SPINS,
   SPINNER_PRIZES, BIG_WIN_SYMBOLS, GAMBLE_STEPS, GAMBLE_LIMIT, GAMBLE_RED,
   GAMBLE_BLACK, GRID_RESPINS, GRID_LOCK_CHANCE, GRID_VALUES,
-  GRID_GRAND, BONUS_INDEX, SYM, symbolAt, stripLength,
+  BONUS_INDEX, SYM, symbolAt, stripLength,
 } from './symbols.js';
 
 /** Strip indices visible on a reel, top row first, for a given stop position. */
@@ -261,12 +261,20 @@ function drawHoldSpin(rng, stakePerLine, lines, bonusCells, fromStops) {
     respins = locks.length ? GRID_RESPINS : respins - 1;
   }
 
-  const filled = cells.length;
-  const grand = filled === REEL_COUNT * ROW_COUNT ? round2(GRID_GRAND * totalStake) : 0;
-  const total = round2(cells.reduce((sum, c) => sum + c.value, 0) + grand);
+  // `total` is the cells and nothing else. What the grid is worth beyond them -
+  // the major at twelve cells, the grand at fifteen - comes off the progressive
+  // meters, which depend on how much has been played rather than on this game
+  // number, and so are no business of a function that must replay identically.
   // `start` marks where the trigger ends and the round begins: the first cells
   // are the symbols already on the drums, and they go up before a reel turns.
-  return { kind: 'holdSpin', cells, spins, start: bonusCells.length, filled, grand, total };
+  return {
+    kind: 'holdSpin',
+    cells,
+    spins,
+    start: bonusCells.length,
+    filled: cells.length,
+    total: round2(cells.reduce((sum, c) => sum + c.value, 0)),
+  };
 }
 
 /**
